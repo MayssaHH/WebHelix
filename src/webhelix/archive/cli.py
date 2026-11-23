@@ -211,6 +211,14 @@ def main(argv=None):
             )
     report = sub.add_parser("report")
     report.add_argument("--run-dir", type=Path, required=True)
+    report.add_argument(
+        "--reevaluation",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("ITERATION", "BATCH_DIR"),
+        help="Explicit unchanged-candidate reevaluation; repeat for additional batches",
+    )
     args = parser.parse_args(argv)
     if args.command == "capture":
         from .capture import capture
@@ -276,7 +284,12 @@ def main(argv=None):
     elif args.command == "report":
         from webhelix.checkout.report import build_report
 
-        print(build_report(args.run_dir))
+        print(
+            build_report(
+                args.run_dir,
+                reevaluations=[(int(n), Path(p)) for n, p in args.reevaluation],
+            )
+        )
     else:
         from .contract import ArchiveContract
 

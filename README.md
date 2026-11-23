@@ -148,6 +148,7 @@ the dedicated guides:
 | [Arena environment](docs/ARENA_ARCHIVE.md) | Capture boundaries, task, editable artifacts, controls and search commands. |
 | [Latest experiment](examples/arena-archive/sol-luna-three-iterations-retry-20261104/README.md) | Exact configurations, candidate diffs, optimizer notes, results and limitations. |
 | [Feedback protocol](docs/ADAPTIVE_SEARCH.md) | How hypotheses, measurements and previous candidates reach a new session. |
+| [Exploration reporting](docs/EXPLORATION_REPORTING.md) | Compare proposed source changes, recorded execution and outcomes without rerunning experiments. |
 | [Intervention evidence](docs/ARENA_EXPOSURE_REVIEW.md) | How source edits, rule activations and backend effects are recorded. |
 | [Earlier experiments](examples/README.md) | Historical results with their original model and agent identities. |
 

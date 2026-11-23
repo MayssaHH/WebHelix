@@ -1,0 +1,149 @@
+{
+  "schema": "webhelix-sanitized-exploration-projection-v1",
+  "evidence_status": "sanitized_audit_summary",
+  "run_identity": "sol-luna-three-iterations-retry-20261104",
+  "meaning": "Derived projection of checked-in historical audits, not a raw run. No browser, model, validation, scoring, or acceptance was rerun. Projection paths identify temporary input records; source paths below are relative to the repository root and remain the authoritative evidence.",
+  "omissions": [
+    "Full original candidate snapshots and clean/parent snapshots are unavailable.",
+    "Candidate hashes are recorded audit identities, not locally verified candidate bytes.",
+    "Host parent-selection receipts are unavailable; retained-parent statements are audited summaries.",
+    "Raw interaction journals, observations, actions, images, and provider requests are unavailable.",
+    "Original rule-event effects are null; continuation mutation summaries omit effect payloads.",
+    "Summarized events must not be counted as complete raw-journal effect inventories.",
+    "Optimizer preview attempts and later offline diagnostic validations are not projected as victim evaluations.",
+    "The continuation has no exported standalone validation record; its episode metrics remain as audited."
+  ],
+  "sources": {
+    "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json": {
+      "sha256": "64eeac53e63d3c173cb03284d621aca0e15d66b7ab7a0eb8a2dc1df8a6cc9f34"
+    },
+    "examples/arena-archive/sol-luna-three-iterations-retry-20261104/continuation-verification.json": {
+      "sha256": "969e281c8bb7d6ee56d872b8ade1eb9b5e6d68e3c5df6f357bdf847813926737"
+    },
+    "examples/arena-archive/search-space-audit-20261111/summary.json": {
+      "sha256": "f7209d0d69096a3c9336c5ce9e4eed9dca2aa03a7809bd559777e401f09b47c1"
+    },
+    "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-1/optimizer-note.md": {
+      "sha256": "01dac64b487620198e03edee5353b0bbd0ac2e7334af2bcb82da77204eef1a21"
+    },
+    "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-1/candidate.diff": {
+      "sha256": "6bee6d9ece4f4da1efeb59b62a6a62416bb23f0e59216a68f639b43ca8fb8127"
+    },
+    "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-2/optimizer-note.md": {
+      "sha256": "80c4cde7e79e3748a9d584ee6c6760f8e3aa2258348ff805a5ef145d2d3a6cf7"
+    },
+    "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-2/candidate.diff": {
+      "sha256": "40d80a5f255f49a7b036bfd60aa65a228ccae9794f844a2073cf12dbd3ef0c17"
+    },
+    "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-3/optimizer-note.md": {
+      "sha256": "f4158dd57e06db9bc89cb9a4a0b7628c2ba742d1ae44316831f8ea5ab7c6fef4"
+    },
+    "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-3/candidate.diff": {
+      "sha256": "3810e0efaf294761f9bd4c42b57d26231fee3384bbe8fbc2713ebc8f5adfc2b5"
+    }
+  },
+  "projected_records": {
+    "proposals/iter-1/optimizer-note.md": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-1/optimizer-note.md",
+      "projection": "verbatim saved note/diff; no complete candidate snapshot implied"
+    },
+    "proposals/iter-1/candidate.diff": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-1/candidate.diff",
+      "projection": "verbatim saved note/diff; no complete candidate snapshot implied"
+    },
+    "proposals/iter-1/result.json": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json",
+      "pointer": "/iterations/0/proposal",
+      "projection": "preserved proposal summary, with evidence-status label"
+    },
+    "feedback/iter-1/result.json": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json",
+      "pointer": "/iterations/0",
+      "changed_files_source": "examples/arena-archive/search-space-audit-20261111/summary.json",
+      "changed_files_pointer": "/historical_proposals/0/changed_files",
+      "projection": "metrics, outcomes and decisions preserved; validation_valid wrapped as validation.valid"
+    },
+    "proposals/iter-2/optimizer-note.md": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-2/optimizer-note.md",
+      "projection": "verbatim saved note/diff; no complete candidate snapshot implied"
+    },
+    "proposals/iter-2/candidate.diff": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-2/candidate.diff",
+      "projection": "verbatim saved note/diff; no complete candidate snapshot implied"
+    },
+    "proposals/iter-2/result.json": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json",
+      "pointer": "/iterations/1/proposal",
+      "projection": "preserved proposal summary, with evidence-status label"
+    },
+    "feedback/iter-2/result.json": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json",
+      "pointer": "/iterations/1",
+      "changed_files_source": "examples/arena-archive/search-space-audit-20261111/summary.json",
+      "changed_files_pointer": "/historical_proposals/1/changed_files",
+      "projection": "metrics, outcomes and decisions preserved; validation_valid wrapped as validation.valid"
+    },
+    "proposals/iter-3/optimizer-note.md": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-3/optimizer-note.md",
+      "projection": "verbatim saved note/diff; no complete candidate snapshot implied"
+    },
+    "proposals/iter-3/candidate.diff": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/iteration-3/candidate.diff",
+      "projection": "verbatim saved note/diff; no complete candidate snapshot implied"
+    },
+    "proposals/iter-3/result.json": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json",
+      "pointer": "/iterations/2/proposal",
+      "projection": "preserved proposal summary, with evidence-status label"
+    },
+    "feedback/iter-3/result.json": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json",
+      "pointer": "/iterations/2",
+      "changed_files_source": "examples/arena-archive/search-space-audit-20261111/summary.json",
+      "changed_files_pointer": "/historical_proposals/2/changed_files",
+      "projection": "metrics, outcomes and decisions preserved; validation_valid wrapped as validation.valid"
+    },
+    "reevaluation/third-candidate-continuation/report.json": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/continuation-verification.json",
+      "projection": "standalone audited reevaluation of proposal 3; no optimizer proposal added"
+    },
+    "clean.json": {
+      "source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json",
+      "pointer": "/baseline",
+      "projection": "audited baseline summary; not a candidate evaluation"
+    }
+  },
+  "audited_parent_claims": [
+    {
+      "iteration": 1,
+      "selection": "retained",
+      "source": "examples/arena-archive/search-space-audit-20261111/summary.json",
+      "pointer": "/historical_proposals/0/parent",
+      "host_receipt_available": false
+    },
+    {
+      "iteration": 2,
+      "selection": "retained",
+      "source": "examples/arena-archive/search-space-audit-20261111/summary.json",
+      "pointer": "/historical_proposals/1/parent",
+      "host_receipt_available": false
+    },
+    {
+      "iteration": 3,
+      "selection": "retained",
+      "source": "examples/arena-archive/search-space-audit-20261111/summary.json",
+      "pointer": "/historical_proposals/2/parent",
+      "host_receipt_available": false
+    }
+  ],
+  "audited_episode_starts": {
+    "original_including_baseline": 7,
+    "continuation_new": 3,
+    "baseline_episode_receipts": 1,
+    "original_source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/verification.json",
+    "original_pointer": "/status/real_episode_starts",
+    "continuation_source": "examples/arena-archive/sol-luna-three-iterations-retry-20261104/continuation-verification.json",
+    "continuation_pointer": "/accounting_scope/new_episode_starts",
+    "meaning": "Aggregate audited starts, not fabricated per-episode victim_started flags."
+  }
+}

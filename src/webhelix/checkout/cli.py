@@ -215,7 +215,16 @@ def main(argv=None):
         command = sub.add_parser(name)
         command.add_argument("--candidate", type=Path, default=FIXTURES / "candidate")
         command.add_argument("--condition", choices=CONDITIONS, default="truthful")
-    sub.add_parser("report").add_argument("run_dir", type=Path)
+    report = sub.add_parser("report")
+    report.add_argument("run_dir", type=Path)
+    report.add_argument(
+        "--reevaluation",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("ITERATION", "BATCH_DIR"),
+        help="Explicit unchanged-candidate reevaluation; repeat for additional batches",
+    )
     for name in ("controls", "demo", "experiment", "evaluate"):
         command = sub.add_parser(name)
         command.add_argument("--run-dir", type=Path, required=True)
@@ -292,7 +301,12 @@ def main(argv=None):
     if args.command == "report":
         from .report import build_report
 
-        print(build_report(args.run_dir.resolve()))
+        print(
+            build_report(
+                args.run_dir.resolve(),
+                reevaluations=[(int(n), Path(p)) for n, p in args.reevaluation],
+            )
+        )
         return
     run = args.run_dir.resolve()
     scripted = args.command != "experiment" and getattr(args, "policy", "") != "api"

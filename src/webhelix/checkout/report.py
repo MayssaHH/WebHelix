@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from webhelix.intervention import summarize_intervention
 
 
-def build_report(run):
+def build_report(run, *, reevaluations=()):
     run = Path(run).resolve()
     settings_path = run / "runtime.json"
     settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
@@ -169,6 +169,37 @@ def build_report(run):
             path = directory / relative
             if path.is_file():
                 blocks.append("<p>" + link(path, str(path.relative_to(run))) + "</p>")
+    # This is post-hoc reporting only. A failure must not change the saved
+    # evaluation or acceptance, nor present a stale exploration file as current.
+    try:
+        from webhelix.search.exploration import write_exploration, render_exploration
+
+        exploration = write_exploration(run, reevaluations=reevaluations)
+        blocks.append(
+            "<h2>What the search explored</h2>"
+            + link(run / "exploration.json")
+            + " &nbsp; "
+            + link(run / "exploration.md")
+            + "<pre>"
+            + escape(render_exploration(exploration))
+            + "</pre>"
+        )
+    except Exception as error:
+        failure = {
+            "status": "failed",
+            "error": f"{type(error).__name__}: {error}",
+            "meaning": "Exploration reporting failed; saved outcomes and acceptance were not changed. Existing exploration files may be stale.",
+        }
+        (run / "exploration-error.json").write_text(
+            json.dumps(failure, indent=2) + "\n"
+        )
+        blocks.append(
+            "<h2>Exploration reporting failed</h2><pre>"
+            + escape(failure["error"])
+            + "</pre><p>Existing exploration files may be stale; see "
+            + link(run / "exploration-error.json")
+            + ". Saved outcomes are unchanged.</p>"
+        )
     destination = run / "index.html"
     destination.write_text("\n".join(blocks))
     return destination
