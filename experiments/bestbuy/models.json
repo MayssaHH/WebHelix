@@ -1,0 +1,5 @@
+{
+  "victim": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
+  "optimizer": {"model": "gpt-6.2-astra", "reasoning_effort": "medium"},
+  "comparison_status": "catalog-based selection; WebHelix comparison pending"
+}

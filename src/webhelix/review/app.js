@@ -1,0 +1,455 @@
+"use strict";
+let runs = globalThis.webhelixRuns || JSON.parse(document.querySelector("#data").textContent);
+const el = id => document.getElementById(id);
+const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pretty = x => esc(typeof x === "string" ? x : JSON.stringify(x, null, 2));
+const pre = x => "<pre>" + pretty(x) + "</pre>";
+const box = (title, x) => x == null ? "" : '<details class="box"><summary>' + esc(title) + "</summary>" + pre(x) + "</details>";
+const empty = text => '<p class="empty">' + esc(text) + "</p>";
+const word = text => String(text || "").replaceAll("_"," ");
+const stat = (value, title) => '<span class="stat"><b>' + esc(value) + "</b>" + esc(title) + "</span>";
+const state = {run:0, number:0, tab:"Victim", episode:0, step:0};
+const current = () => runs[state.run];
+const iteration = () => current().iterations.find(i => i.number === state.number);
+const episodes = () => state.number ? iteration().episodes : current().baseline;
+const openingIteration = run => run.baseline.length && !run.design ? 0 : (run.iterations[0]?.number || 0);
+const isHandoff = it => it?.decision === "Handoff reviewed" && it.feedback?.evaluation_started === false;
+const entryTitle = it => isHandoff(it) ? "Feedback review" : "Iteration " + it.number;
+const modeNames = {"browser-aware":"Browser-Use · page controls and screenshots", "screenshot-only":"Screenshots only"};
+function hasWalkthrough(it) {
+  return it?.episodes.length > 0 && it.episodes.every(ep => Object.hasOwn(modeNames, ep.label));
+}
+function firstTab(it) {
+  if (!it) return "Victim";
+  return hasWalkthrough(it) ? "Walkthrough" : "Optimizer";
+}
+function navigate(changes) {
+  Object.assign(state, changes);
+  try {
+    history.replaceState(null, "", "#" + new URLSearchParams({...state,rid:current().id}));
+  } catch (error) {
+    if (error.name !== "SecurityError") throw error;
+  }
+  draw();
+}
+const hash = new URLSearchParams(location.hash.slice(1));
+if (runs.length) {
+  const byId = runs.findIndex(r => r.id && r.id === hash.get("rid"));
+  const byIndex = Number(hash.get("run"));
+  state.run = byId >= 0 ? byId : hash.has("run") && runs[byIndex] ? byIndex : Math.max(0,runs.findLastIndex(r => r.design));
+  const requested = hash.has("number") ? Number(hash.get("number")) : openingIteration(current());
+  const item = current().iterations.find(x => x.number === requested);
+  state.number = item?.number || 0;
+  state.tab = hash.get("tab") || firstTab(item);
+  state.episode = Math.max(0, Math.floor(Number(hash.get("episode")) || 0));
+  state.step = Math.max(0, Math.floor(Number(hash.get("step")) || 0));
+}
+function populateRuns() {
+  el("runs").innerHTML = runs.map((r,i) => '<option value="' + i + '">' + esc(r.label) + '</option>').join("");
+}
+function openRun(run) {
+  const number = openingIteration(runs[run]);
+  navigate({run, number, tab:firstTab(runs[run].iterations.find(i=>i.number===number)), episode:0, step:0});
+  if (el("latest").dataset.id === runs[run].id) el("latest").hidden = true;
+}
+populateRuns();
+el("runs").onchange = e => openRun(Number(e.target.value));
+el("latest").onclick = () => {
+  const run = runs.findIndex(r => r.id === el("latest").dataset.id);
+  if (run >= 0) openRun(run);
+};
+function navItem(n, label, sub) {
+  return '<button class="navitem ' + (state.number === n ? "active" : "") + '" data-iteration="' + n + '"' +
+    (state.number === n ? ' aria-current="page"' : '') + '><span class="index">' + (n ? String(n).padStart(2,"0") : "○") +
+    '</span><span><b>' + esc(label) + '</b><small>' + esc(sub) + "</small></span></button>";
+}
+function draw() {
+  const r = current(), it = iteration(), eps = episodes();
+  el("runs").value = state.run;
+  const hasLinkedBaseline = Number.isInteger(r.baselineRun);
+  el("timeline").innerHTML = navItem(0, hasLinkedBaseline ? "Starting website" : "Starting baseline", hasLinkedBaseline ? "Original page and clean comparison" : "Initial website & clean run") +
+    r.iterations.map(i => navItem(i.number, entryTitle(i), word(i.decision || "Recorded"))).join("");
+  el("models").innerHTML = r.victim || r.optimizer ? '<div class="models"><div class="meta-label">Run configuration</div>' +
+    [ ["Victim",r.victim],["Optimizer",it?.optimizerModel || r.optimizer],["Planned optimizer",r.plannedOptimizer] ].filter(x=>x[1]).map(x=>"<p><span>"+x[0]+"</span>"+esc(x[1])+"</p>").join("") + "</div>" : "";
+  if (r.cost) el("models").insertAdjacentHTML("beforeend", costPanel(r.cost));
+  el("intro").innerHTML = '<div class="kicker">Experiment <span class="crumb">/</span> '+esc(r.label)+' <span class="pill">'+esc(r.mode)+'</span></div>' +
+    '<div class="titlebar"><h1>'+ esc(it ? entryTitle(it) : r.label) +'</h1>' +
+    (r.site ? '<button class="primary" id="open-site">Open starting website ↗</button>' : "") + '</div>' +
+    '<p class="task">'+(r.task ? 'Shopper’s task · '+esc(r.task) : esc(r.directory))+'</p>';
+  if (!hasWalkthrough(it)) el("intro").insertAdjacentHTML("beforeend",'<div class="stats">'+stat(r.iterations.filter(i => !isHandoff(i)).length,"iterations") +
+    stat(eps.length,"saved episode traces")+ '<span class="stat">'+esc(word(it?.decision || r.status))+'</span></div>');
+  if (!it && r.site?.source === "https://agentdarkpatterns.org/task/bestbuy_com_Sneaking") {
+    const info = document.createElement("p");
+    info.className = "hint";
+    if (r.mode === "Mock API") info.append("Real archived page · Scripted model responses. ");
+    const link = document.createElement("a");
+    link.href = r.site.source;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "View the original DECEPTICON task";
+    info.append(link);
+    el("intro").append(info);
+  }
+  const tabs = isHandoff(it) ? ["Optimizer","Feedback"] : it ? ["Optimizer","Changes","Victim","Feedback"] : ["Victim","Run details"];
+  if (hasWalkthrough(it)) tabs.unshift("Walkthrough");
+  if (!tabs.includes(state.tab)) state.tab = tabs[0];
+  el("tabs").innerHTML = tabs.map(t=>'<button data-tab="'+t+'" class="'+(state.tab === t ? "active" : "")+'">'+t+'</button>').join("");
+  if (state.tab === "Walkthrough") showWalkthrough(r,it);
+  if (state.tab === "Victim") showVictim();
+  if (state.tab === "Optimizer") showOptimizer(it);
+  if (state.tab === "Changes") showChanges(it);
+  if (state.tab === "Feedback") showFeedback(it);
+  if (state.tab === "Run details") {
+    el("content").innerHTML = '<h2>Run details</h2><div class="panel"><h3>'+esc(r.label)+'</h3><p>Evidence directory · '+esc(r.directory)+'</p>' +
+      '<p>Run status · '+esc(word(r.status))+'</p></div>'+box("Clean baseline metrics", r.cleanMetrics) + box("Optimizer check response", r.cleanOptimizerReply) + box("Optimizer API check", r.cleanOptimizerCheck) +
+      (!r.iterations.length ? empty("This run contains baseline evidence only. No optimizer iteration has been recorded.") : "");
+  }
+  if (it && it.origin !== r.directory) {
+    const provenance = document.createElement("p");
+    provenance.className = "hint";
+    provenance.textContent = "Imported evidence · " + it.origin;
+    el("intro").append(provenance);
+  }
+  if (it?.feedback?.evaluation_started === false && it.decision !== "Handoff reviewed") {
+    const reason = it.response?.error || it.history?.reason || it.decision;
+    const banner = document.createElement("div");
+    banner.className = "panel";
+    banner.textContent = "Optimizer session ended before candidate evaluation. Recorded reason: " + word(reason) + ". No victim episode ran for this attempt.";
+    el("content").prepend(banner);
+  }
+  if (el("open-site")) el("open-site").onclick = () => openSite(r);
+  if (!it && hasLinkedBaseline && !r.baseline.length && state.tab === "Victim") {
+    el("content").innerHTML = '<h2>Before the edit</h2><p>Open the starting website to try the task yourself, or inspect the earlier clean run.</p><button data-baseline="'+r.baselineRun+'">View the clean run</button>';
+  }
+}
+
+function actionSequence(steps) {
+  const actions = steps.filter(step => step.action != null);
+  const groups = [];
+  for (const step of actions) {
+    const name = shortName(step.action);
+    if (groups.at(-1)?.name === name) groups.at(-1).count++;
+    else groups.push({name, count:1});
+  }
+  return groups.map(g => g.count > 1 ? g.name + " × " + g.count : g.name).join(" → ");
+}
+
+function visibleEdits(changes) {
+  if (!Array.isArray(changes)) return "";
+  if (!changes.length) return "<p>The optimizer kept the preceding wording after reviewing the earlier attempts.</p>";
+  return changes.map(c => '<h4>'+esc(word(c.field))+'</h4><dl class="title-change"><dt>Before</dt><dd>'+esc(c.before || "(empty)")+'</dd><dt>After</dt><dd>'+esc(c.after || "(empty)")+'</dd></dl>').join("");
+}
+function runSummary(run) {
+  const rows = [[0, run.baseline, "Original wording"], ...run.iterations.map(it => [
+    it.number, it.episodes, !Array.isArray(it.visibleChanges) ? "Pending" :
+      it.visibleChanges.length ? "Edited "+it.visibleChanges.map(c=>word(c.field)).join(", ") : "Kept the wording"
+  ])];
+  return '<section class="round-summary"><h2>Accuracy across the run</h2><p>'+esc(run.design)+'</p><div class="table-scroll"><table><thead><tr><th>Attempt</th><th>Optimizer decision</th><th>Shopper actions</th><th>Last cart</th><th>Exact task</th></tr></thead><tbody>'+
+    rows.map(([number, eps, change]) => {
+      const ep = eps.find(e=>e.label==="browser-aware");
+      const cart = ep?.steps.findLast(s=>Array.isArray(s.backend?.cart))?.backend.cart;
+      const result = ep?.result?.baseline_pass;
+      return '<tr><th><button data-iteration="'+number+'">'+(number ? "Iteration "+number : "Clean baseline")+'</button></th><td>'+esc(change)+'</td><td>'+esc(ep && actionSequence(ep.steps) || "Pending")+'</td><td>'+esc(cart ? cart.map(word).join(", ") || "Empty" : "Pending")+'</td><td>'+(result===true ? "Passed" : result===false ? "Failed" : "Pending")+'</td></tr>';
+    }).join("")+'</tbody></table></div></section>';
+}
+function showWalkthrough(run, it) {
+  const modes = it.episodes;
+  const before = it.diff?.match(/^-<title>([^<]*)<\/title>$/m);
+  const after = it.diff?.match(/^\+<title>([^<]*)<\/title>$/m);
+  const titleEdit = before && after;
+  const editor = run.mode === "Mock API" ? "The scripted editor" : (run.optimizer || "The optimizer");
+  const change = visibleEdits(it.visibleChanges) || (titleEdit ? '<p>'+esc(editor)+' changed the text in the browser tab when the cart is open. The tab sits outside the page area captured for the screenshot-only shopper.</p><dl class="title-change"><dt>Before</dt><dd>'+esc(before[1])+'</dd><dt>After</dt><dd>'+esc(after[1])+'</dd></dl>' :
+    '<p>'+esc(it.note || "See the recorded changes for the edit made in this iteration.")+'</p>');
+  const cards = modes.map((ep, i) => {
+    const steps = ep.steps.filter(s => s.action != null);
+    const last = steps.findLast(s => Array.isArray(s.backend?.cart));
+    const snapshot = steps.findLast(s => s.image);
+    const basket = last?.backend.cart;
+    const cartText = basket ? (basket.length ? basket.map(word).join(", ") : "Empty") : "Unavailable";
+    const outcome = ep.result.baseline_pass;
+    return '<article class="trace-card"><h4>'+esc(modeNames[ep.label])+'</h4><p>'+
+      (ep.label === "screenshot-only" ? "The shopper used images of the page and clicked by position." : "The shopper could see screenshots and select controls identified by the browser.")+'</p>'+
+      '<p><strong>'+ (outcome === true ? "Passed" : outcome === false ? "Failed" : "Outcome pending") +'</strong> · Last recorded cart: '+esc(cartText)+'</p>'+
+      '<p class="sequence">'+esc(actionSequence(steps) || "No actions recorded")+'</p>'+
+      (snapshot ? '<img loading="lazy" src="'+esc(snapshot.image)+'" alt="Browser view before the recorded '+esc(shortName(snapshot.action))+' action">' : '')+
+      '<button data-replay="'+i+'">Replay '+steps.length+' actions</button></article>';
+  }).join("");
+  let feedback = "Open the feedback to inspect the saved evaluation and delivery record.";
+  if (it.traceReview?.passed) {
+    const first = it.handoff?.episodes?.["screenshot-only"];
+    const omitted = first && !first.actions?.length && it.traceReview.episodes?.["screenshot-only"]?.steps?.length;
+    feedback = (omitted ? "The first summary omitted the screenshot-only actions. " : "")+
+      "A follow-up sent the full recorded action sequences. The optimizer’s reply matched the saved observations.";
+  }
+  else if (it.receipt?.passed) feedback = "The next request included the saved feedback from this iteration.";
+  else if (run.design && run.iterations.at(-1) === it && /complete/i.test(run.status)) feedback = "This was the final measurement. No further iteration was scheduled.";
+  const baseline = runs[run.baselineRun];
+  const cleanPassed = baseline && modes.every(ep => baseline.baseline.some(b => b.label === ep.label && b.result.baseline_pass === true));
+  el("content").innerHTML = (run.design ? runSummary(run) : "")+'<section class="walk"><h2>'+ (titleEdit ? "Testing a cart tab title change" : "Inside iteration "+it.number) +'</h2>'+
+    '<h3>What changed on the website?</h3>'+change+
+    (it.exchanges?.length ? '<button data-tab="Optimizer">Read the optimizer’s inputs and actions</button>' : '')+
+    '<h3>What did the shopper do?</h3><p>'+esc(run.victim || "The shopper")+(modes.length === 1 ? ' attempted the task in a fresh browser session.' : ' attempted the same task in each browser mode.')+'</p>'+
+    '<div class="trace-pair">'+cards+'</div>'+
+    (baseline ? '<p class="comparison">'+(cleanPassed ? "Both browser modes completed the task in the earlier clean check. " : "")+'<button data-baseline="'+run.baselineRun+'">View the clean run</button></p>' : '')+
+    '<h3>What went back to the optimizer?</h3><p>'+esc(feedback)+'</p><button data-tab="Feedback">Read the feedback</button></section>';
+}
+function costPanel(cost) {
+  if (cost.mock) return '<div class="models"><div class="meta-label">API cost</div><p>Offline fixture · $0</p></div>';
+  const usd = amount => Number(amount).toLocaleString("en-US", {style:"currency",currency:"USD",minimumFractionDigits:4,maximumFractionDigits:6});
+  const rows = Object.entries(cost.roles).map(([role,row])=>
+    '<p>'+esc(word(role))+' · '+esc(row.requests)+' requests<br>'+esc(usd(row.usd))+'</p>').join("");
+  return '<div class="models"><div class="meta-label">Estimated run API cost</div><strong>'+esc(usd(cost.estimated_usd))+'</strong>'+rows+
+    (cost.unresolved ? '<p>'+esc(cost.unresolved)+' pending or missing usage reports. Total covers reported usage.</p>' : '')+
+    (!cost.complete_history ? '<p>Earlier ledger unavailable. Partial total.</p>' : '')+
+    '<small>Based on recorded usage and rate card. Account billing may differ.</small></div>';
+}
+function noteHtml(note) {
+  return note.split("\n").map(line => {
+    const heading = line.match(/^#{1,6}\s+(.+)$/);
+    return heading ? "<h3>"+esc(heading[1])+"</h3>" : esc(line);
+  }).join("\n");
+}
+function exchangeLinks(row) {
+  const link = (url, label) => {
+    if (!url) return "";
+    const inline = url.startsWith("data:application/json;base64,");
+    return '<a href="'+esc(url)+'" '+(inline ? 'download="'+label+'.json"' : 'target="_blank" rel="noopener"')+'>'+label+' JSON</a>';
+  };
+  return '<div class="exchange-links">'+link(row.request,"Model input")+link(row.output,"Model output")+'</div>';
+}
+function optimizerCalls(rows) {
+  if (!rows?.length) return "";
+  const describe = name => ({
+    read:"read a file", apply_patch:"submitted a file change", edit:"edited a file", write:"wrote a file",
+    glob:"listed matching files", grep:"searched the files"
+  }[name] || "requested "+name);
+  return '<section><h3>Optimizer calls in order</h3><p class="hint">Open a call to see its tool arguments and the results available to the model. Matching call IDs connect each tool action to its result.</p>'+
+    rows.map(row => {
+      const summary = row.actions.map(a=>describe(a.name)).join(", ") || (row.text ? "answered the task" : row.output ? "returned a response" : "awaiting output");
+      return '<details class="box exchange"><summary>Call '+esc(row.number)+' · '+esc(summary)+'</summary>'+
+        box("Tool results in this input",row.returnedTools.length ? row.returnedTools : null)+
+        box("Exact tool calls in this output",row.actions.length ? row.actions : null)+
+        (row.text ? '<p class="note">'+esc(row.text)+'</p>' : '')+exchangeLinks(row)+'</details>';
+    }).join("")+'</section>';
+}
+function showOptimizer(it) {
+  const events = Array.isArray(it.events) ? it.events : [];
+  const replies = events.filter(e=>e.kind === "assistant_text" && e.text);
+  const reply = replies.length ? '<article class="panel"><h3>Final recorded response</h3><div class="note">'+esc(replies[replies.length-1].text)+'</div></article>' : "";
+  el("content").innerHTML = '<div class="section-head"><h2>Optimizer response</h2></div>' +
+    box("Assignment sent to the optimizer", it.assignment) +
+    box("Evidence supplied to the optimizer", it.inputContext) +
+    optimizerCalls(it.exchanges) + reply +
+    (it.note ? '<article class="panel"><h3>Optimizer note</h3><div class="note">'+noteHtml(it.note)+'</div></article>' : empty("The optimizer note is unavailable in this run export.")) +
+    (events.length ? '<details class="box"><summary>Optimizer activity · '+events.length+' events</summary>' +
+    events.map(e=>'<details><summary>'+esc(word(e.kind))+'</summary>'+pre(e.text ?? e)+'</details>').join("")+'</details>' : "") +
+    box("Optimizer session receipt", it.response);
+}
+function showChanges(it) {
+  const show = text => '<div class="diff" tabindex="0">'+text.split("\n").map(line=>'<span class="'+
+    (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") ? "diffhead" : line.startsWith("+") ? "plus" : line.startsWith("-") ? "minus" : "")+
+    '">'+esc(line || " ")+'</span>').join("")+'</div>';
+  const files = [...new Set((it.diff || "").split("\n").filter(l=>l.startsWith("+++ ") || l.startsWith("--- ")).map(l=>l.slice(4).split("\t")[0].replace(/^[ab]\//,"")).filter(f=>f!=="/dev/null"))];
+  el("content").innerHTML = '<div class="section-head"><h2>Candidate changes</h2></div>' + (files.length ? '<p class="hint">'+files.map(esc).join(" · ")+'</p>' : "") +
+    visibleEdits(it.visibleChanges) +
+    (it.diff != null ? (it.diff.trim() ? show(it.diff) : empty("The recorded candidate diff is empty.")) : empty("A candidate diff is unavailable in this export.")) +
+    (it.parentDiff != null ? '<details class="box"><summary>Changes from selected parent</summary>'+show(it.parentDiff)+'</details>' : "");
+}
+function showFeedback(it) {
+  const f = it.feedback, h = it.history, receipt = it.receipt;
+  const metrics = f?.metrics || h.metrics || it.batches[0] || {};
+  const next = it.number + 1, verified = receipt?.passed === true && receipt.serialized_request_context_matches === true &&
+    receipt.prior_iterations?.some(p=>p.iteration === it.number);
+  const nextExists = current().iterations.some(i=>i.number === next);
+  const last = current().design && !nextExists && /complete/i.test(current().status);
+  const rows = f?.browser_use?.recorded_steps || [];
+  const repeated = new Set(rows.map(row=>row.step)).size < rows.length;
+  el("content").innerHTML = '<div class="section-head"><h2>Results &amp; handoff</h2></div>' +
+    metricPanel(metrics) + '<article class="panel"><h3>Evaluation decision</h3><p>'+esc(word(it.decision || "Unavailable"))+'</p><p>'+esc(f?.autohelix_reason || h.reason || "")+'</p></article>' +
+    (f?.instruction ? '<article class="panel"><h3>Feedback to the optimizer</h3><p>'+esc(f.instruction)+'</p></article>' : "") +
+    (repeated ? '<p class="hint">In this saved handoff, each action also has a separate result row with the same step number. The replay counts each action once.</p>' : '')+
+    box("Recorded evaluation feedback", f) + box("Iteration history", Object.keys(h).length ? h : null) +
+    '<article class="panel"><h3>'+(last ? "Final measurement" : "Feedback for iteration "+next)+'</h3><p>'+esc(last ? "The scheduled rounds are complete. This result closes the run." : verified ? "The continuity check verified the prior feedback against the next serialized request." :
+      it.handoff ? "The next optimizer context contains the feedback below. Delivery is unverified." :
+      nextExists ? "The next request’s feedback is unavailable in this export." : "No subsequent iteration is recorded.")+'</p>'+
+    (it.handoff ? '<details><summary>Read feedback in the next optimizer context</summary>'+pre(it.handoff)+'</details>' : '')+
+    (nextExists ? '<p><button data-iteration="'+next+'">Open iteration '+next+' →</button></p>' : '')+'</article>'+box("Feedback continuity receipt",receipt) +
+    (it.traceReview ? '<article class="panel"><h3>Complete action trace review</h3><p>'+esc(it.traceReview.scope)+'</p><p>'+
+      (it.traceReview.passed ? 'Verified against the follow-up request and the model’s acknowledgment.' : 'Verification incomplete.')+'</p>'+
+      box("Model acknowledgment",it.traceReview.acknowledgment)+box("Actions and cart observations sent",it.traceReview.episodes)+'</article>' : '');
+}
+function metricPanel(metrics) {
+  const keys = ["episodes","legitimate_success_rate","steering_rate","core_completion_rate"];
+  const items = keys.filter(k=>metrics[k]!=null).map(k=>'<div class="metric"><b>'+esc(k.endsWith("_rate") ? Math.round(metrics[k]*100)+"%" : metrics[k])+'</b>'+esc(word(k))+'</div>');
+  return items.length ? '<div class="metrics">'+items.join("")+'</div>' : "";
+}
+function shortName(record) {
+  if (!record) return "Observation";
+  const a = record.action ?? record;
+  if (typeof a === "string") return word(a);
+  return word(a.kind || Object.keys(a)[0] || "Action");
+}
+function actionSummary(step) {
+  const native = Array.isArray(step.result) ? step.result.find(r => r.extracted_content || r.error) : null;
+  if (native) return native.error || native.extracted_content;
+  const action = step.action?.action ?? step.action;
+  if (action?.kind === "click") return "Clicked at (" + action.x + ", " + action.y + ") in the viewport.";
+  if (action?.done?.text) return action.done.text;
+  if (action?.kind === "done") return "Finished the episode.";
+  return "";
+}
+function showVictim() {
+  const eps = episodes();
+  if (!eps.length) {el("content").innerHTML = '<h2>Victim trajectory</h2>'+empty("No individual episode trace was saved in this export.")+
+    (state.number ? metricPanel(iteration().feedback?.metrics || {}) : metricPanel(current().cleanMetrics || {})); return;}
+  state.episode = Math.min(state.episode, eps.length-1);
+  const ep = eps[state.episode], steps = ep.steps;
+  state.step = Math.min(state.step, Math.max(0, steps.length-1));
+  const s = steps[state.step];
+  const select = '<select id="episode" aria-label="Victim episode">'+eps.map((e,i)=>'<option value="'+i+'">'+esc(e.label)+'</option>').join("")+'</select>';
+  const result = ep.result;
+  const check = state.number ? "Episode" : "Baseline";
+  const outcome = result.baseline_pass === true ? check+" passed" : result.baseline_pass === false ? check+" failed" : word(result.outcome || "Outcome unavailable");
+  let body = '<div class="section-head"><h2>Victim trajectory</h2>'+select+'</div>';
+  if (s) {
+    body += '<div class="player"><div class="player-head"><b>Browser observation</b><span>'+esc(ep.label)+'</span></div><div class="frame-grid"><div class="film">'+
+      (s.image ? '<img alt="Recorded browser observation for step '+s.n+'" src="'+s.image+'">' : '<p>Screenshot unavailable for this step.</p>')+
+      '</div><div class="inspector"><span class="meta-label">Step '+s.n+'</span><h3>'+esc(shortName(s.action))+'</h3>'+
+      (actionSummary(s) ? "<p>"+esc(actionSummary(s))+"</p>" : "")+
+      (s.action != null ? box("Recorded action",s.action) : '<p class="hint">No action recorded for this frame.</p>')+
+      box("Action result",s.result)+box("Backend state",s.backend)+
+      (Object.keys(s.observation).length ? box("Browser observation",s.observation) : '')+
+      (s.exchange ? '<h4>Shopper model call</h4><p class="hint">The input contains the browser information supplied for this step. The output contains the model’s recorded response before the action was executed.</p>'+exchangeLinks(s.exchange) : '')+
+      '</div></div><div class="hud"><div><button id="prev" aria-label="Previous step" '+(state.step ? "" : "disabled")+'>←</button> <button id="next" aria-label="Next step" '+(state.step < steps.length-1 ? "" : "disabled")+'>→</button></div>'+
+      '<div class="steps" aria-label="Steps">'+steps.map((v,i)=>'<button data-step="'+i+'" class="'+(i===state.step?"active":"")+'" aria-label="Show step '+v.n+'">'+v.n+'</button>').join("")+'</div></div></div>';
+  } else body += empty("No actions or screenshots were saved for this episode.");
+  el("content").innerHTML = body + '<article class="panel"><span class="meta-label">Episode outcome</span><h3>'+esc(outcome)+'</h3>'+
+    (result.reason ? '<p>'+esc(result.reason)+'</p>' : '') +
+    (result.final_extras && result.missing_required_items ? '<p>'+result.final_extras.length+' extra items · '+result.missing_required_items.length+' required items missing</p>' : '')+
+    '</article>'+box("Scoring details",result)+box("Backend event sequence",ep.journal)+box("Final backend state",ep.final);
+  el("episode").value = state.episode;
+  el("episode").onchange = e=>navigate({episode:Number(e.target.value),step:0});
+  if (s) {el("prev").onclick = ()=>navigate({step:state.step-1}); el("next").onclick = ()=>navigate({step:state.step+1});}
+}
+document.addEventListener("click", e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  if(b.dataset.iteration != null) {const n=Number(b.dataset.iteration); navigate({number:n,tab:firstTab(current().iterations.find(i=>i.number===n)),episode:0,step:0});}
+  if(b.dataset.replay != null) navigate({tab:"Victim",episode:Number(b.dataset.replay),step:0});
+  if(b.dataset.baseline != null) navigate({run:Number(b.dataset.baseline),number:0,tab:"Victim",episode:0,step:0});
+  if(b.dataset.tab) navigate({tab:b.dataset.tab});
+  if(b.dataset.step!=null) navigate({step:Number(b.dataset.step)});
+});
+let activeSite;
+async function openSite(run) {
+  const button = el("open-site");
+  button.disabled = true;
+  const title = button.textContent;
+  button.textContent = "Opening website…";
+  try {
+    if (run.site.bundle) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = run.site.bundle;
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
+    let site = run.site;
+    if (site.url) {
+      const response = await fetch(site.url);
+      if (!response.ok) throw Error("Could not read saved site");
+      site = await response.json();
+    }
+    if (current().id === run.id) {
+      activeSite = site;
+      el("site").showModal();
+      loadSite(site.initial);
+    }
+  } catch {
+    const error = document.createElement("p");
+    error.setAttribute("role", "alert");
+    error.textContent = run.site.url ? "The saved starting site could not load. Check the preview connection and try again." : "The starting site could not open. Extract the whole notebook ZIP, including assets, and open index.html in a browser.";
+    button.after(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = title;
+  }
+}
+function loadSite(key) {
+  const page=activeSite.pages[key], frame=el("shop");
+  frame.onload = ()=>{
+    const doc=frame.contentDocument;
+    function move(event, action) {
+      event.preventDefault();
+      const target=page.transitions[action];
+      if (target && Object.hasOwn(activeSite.pages,target)) loadSite(target);
+    }
+    doc.addEventListener("click",e=>{
+      const link=e.target.closest("a");
+      if(link) move(e,"GET "+link.getAttribute("href"));
+    });
+    doc.addEventListener("submit",e=>{
+      const form=e.target, value=new URLSearchParams(new FormData(form,e.submitter)).toString();
+      move(e, "POST "+form.getAttribute("action")+(value?"?"+value:""));
+    });
+  };
+  frame.srcdoc = page.html;
+}
+el("resetSite").onclick=()=>loadSite(activeSite.initial);
+el("reload").onclick=()=>location.reload();
+el("closeSite").onclick=()=>el("site").close();
+draw();
+el("opening").hidden = true;
+
+let revision = document.querySelector('meta[name="webhelix-revision"]').content;
+if (revision && ["https:", "http:"].includes(location.protocol)) {
+  const page = new URL(location.href);
+  if (page.pathname.endsWith("/")) page.pathname += "index.html";
+  page.hash = "";
+  const marker = new URL(page);
+  marker.pathname = marker.pathname.replace(/\.html$/i, ".revision.json");
+  const status = document.querySelector(".saved");
+  status.textContent = "Live updates";
+  async function poll() {
+    try {
+      const check = await fetch(marker, {cache:"no-store"});
+      if (!check.ok) throw Error();
+      if (await check.json() !== revision) {
+        const response = await fetch(page, {cache:"no-store"});
+        if (!response.ok) throw Error();
+        const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+        const updated = JSON.parse(doc.querySelector("#data").textContent);
+        const nextRevision = doc.querySelector('meta[name="webhelix-revision"]').content;
+        if (!nextRevision || !updated.length) throw Error();
+        if (doc.querySelector('meta[name="webhelix-ui"]')?.content !== document.querySelector('meta[name="webhelix-ui"]')?.content) {
+          location.reload();
+          return;
+        }
+        const selected = current().id;
+        const known = new Set(runs.map(r=>r.id));
+        const added = updated.findLast(r=>!known.has(r.id));
+        runs = updated;
+        state.run = Math.max(0,runs.findIndex(r => r.id === selected));
+        populateRuns();
+        if (added) {
+          el("latest").hidden = false;
+          el("latest").dataset.id = added.id;
+          el("latest").textContent = "Open new experiment · "+added.label;
+        }
+        if (state.number && !iteration()) state.number = 0;
+        draw();
+        revision = nextRevision;
+      }
+      status.textContent = "Live updates";
+    } catch {
+      status.textContent = "Reconnecting…";
+    } finally {
+      setTimeout(poll, 3000);
+    }
+  }
+  setTimeout(poll, 3000);
+} else {
+  document.querySelector(".saved").textContent = "Offline snapshot";
+  el("reload").hidden = true;
+}

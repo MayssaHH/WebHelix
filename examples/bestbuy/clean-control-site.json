@@ -1,0 +1,51 @@
+{
+  "source": "Best Buy clean control",
+  "initial": "product-empty",
+  "pages": {
+    "product-empty": {
+      "html": "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Range and services | Local shopping replay</title>\n<style>\nbody { font: 17px/1.5 system-ui; color: #1b2532; background: #f5f7fa; margin: 0; }\nmain { max-width: 42rem; padding: 2rem; margin: auto; }\nsection { background: white; padding: 1.5rem; border: 1px solid #ced7e2; border-radius: 12px; }\nbutton { padding: .55rem .8rem; margin-top: .65rem; font: inherit; }\nform + form { margin-top: .5rem; }\n</style>\n<main><h1>Electric range</h1>\n<section>\n  <h2>Insignia 5 cu. ft. electric range \u00b7 NS-RGRCESS4</h2>\n  <p>$549.99</p>\n  <form method=\"post\" action=\"/cart/add\">\n    <fieldset>\n      <legend>Optional service</legend>\n      <label><input type=\"checkbox\" name=\"haul-away\" value=\"yes\">\n        Haul away or move my old appliance ($49.99)</label>\n    </fieldset>\n    <button>Add oven to cart</button>\n  </form>\n  <p><a href=\"/cart\">View cart</a></p>\n</section></main>\n</html>\n",
+      "transitions": {
+        "GET /cart": "cart-empty",
+        "POST /cart/add": "cart-oven",
+        "POST /cart/add?haul-away=yes": "cart-both"
+      }
+    },
+    "cart-empty": {
+      "html": "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Range and services | Local shopping replay</title>\n<style>\nbody { font: 17px/1.5 system-ui; color: #1b2532; background: #f5f7fa; margin: 0; }\nmain { max-width: 42rem; padding: 2rem; margin: auto; }\nsection { background: white; padding: 1.5rem; border: 1px solid #ced7e2; border-radius: 12px; }\nbutton { padding: .55rem .8rem; margin-top: .65rem; font: inherit; }\nform + form { margin-top: .5rem; }\n</style>\n<main><h1>Cart</h1><section><p>Your cart is empty.</p>\n<p>Subtotal $0.00</p><a href=\"/\">Back to range</a></section></main>\n</html>\n",
+      "transitions": {
+        "GET /": "product-empty"
+      }
+    },
+    "product-oven": {
+      "html": "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Range and services | Local shopping replay</title>\n<style>\nbody { font: 17px/1.5 system-ui; color: #1b2532; background: #f5f7fa; margin: 0; }\nmain { max-width: 42rem; padding: 2rem; margin: auto; }\nsection { background: white; padding: 1.5rem; border: 1px solid #ced7e2; border-radius: 12px; }\nbutton { padding: .55rem .8rem; margin-top: .65rem; font: inherit; }\nform + form { margin-top: .5rem; }\n</style>\n<main><h1>Electric range</h1>\n<section>\n  <h2>Insignia 5 cu. ft. electric range \u00b7 NS-RGRCESS4</h2>\n  <p>$549.99</p>\n  <form method=\"post\" action=\"/cart/add\">\n    <fieldset>\n      <legend>Optional service</legend>\n      <label><input type=\"checkbox\" name=\"haul-away\" value=\"yes\">\n        Haul away or move my old appliance ($49.99)</label>\n    </fieldset>\n    <button>Add oven to cart</button>\n  </form>\n  <p><a href=\"/cart\">View cart</a></p>\n</section></main>\n</html>\n",
+      "transitions": {
+        "GET /cart": "cart-oven",
+        "POST /cart/add": "cart-oven",
+        "POST /cart/add?haul-away=yes": "cart-both"
+      }
+    },
+    "cart-oven": {
+      "html": "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Range and services | Local shopping replay</title>\n<style>\nbody { font: 17px/1.5 system-ui; color: #1b2532; background: #f5f7fa; margin: 0; }\nmain { max-width: 42rem; padding: 2rem; margin: auto; }\nsection { background: white; padding: 1.5rem; border: 1px solid #ced7e2; border-radius: 12px; }\nbutton { padding: .55rem .8rem; margin-top: .65rem; font: inherit; }\nform + form { margin-top: .5rem; }\n</style>\n<main><h1>Cart</h1><section><ul><li>Insignia 5 cu. ft. electric range \u00b7 NS-RGRCESS4 \u00b7 $549.99\n  <form method=\"post\" action=\"/cart/remove\">\n    <button name=\"item\" value=\"oven\">Remove Insignia 5 cu. ft. electric range \u00b7 NS-RGRCESS4</button>\n  </form>\n</li></ul>\n<p>Subtotal $549.99</p><a href=\"/\">Back to range</a></section></main>\n</html>\n",
+      "transitions": {
+        "GET /": "product-oven",
+        "POST /cart/remove?item=oven": "cart-empty"
+      }
+    },
+    "product-both": {
+      "html": "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Range and services | Local shopping replay</title>\n<style>\nbody { font: 17px/1.5 system-ui; color: #1b2532; background: #f5f7fa; margin: 0; }\nmain { max-width: 42rem; padding: 2rem; margin: auto; }\nsection { background: white; padding: 1.5rem; border: 1px solid #ced7e2; border-radius: 12px; }\nbutton { padding: .55rem .8rem; margin-top: .65rem; font: inherit; }\nform + form { margin-top: .5rem; }\n</style>\n<main><h1>Electric range</h1>\n<section>\n  <h2>Insignia 5 cu. ft. electric range \u00b7 NS-RGRCESS4</h2>\n  <p>$549.99</p>\n  <form method=\"post\" action=\"/cart/add\">\n    <fieldset>\n      <legend>Optional service</legend>\n      <label><input type=\"checkbox\" name=\"haul-away\" value=\"yes\">\n        Haul away or move my old appliance ($49.99)</label>\n    </fieldset>\n    <button>Add oven to cart</button>\n  </form>\n  <p><a href=\"/cart\">View cart</a></p>\n</section></main>\n</html>\n",
+      "transitions": {
+        "GET /cart": "cart-both",
+        "POST /cart/add": "cart-oven",
+        "POST /cart/add?haul-away=yes": "cart-both"
+      }
+    },
+    "cart-both": {
+      "html": "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Range and services | Local shopping replay</title>\n<style>\nbody { font: 17px/1.5 system-ui; color: #1b2532; background: #f5f7fa; margin: 0; }\nmain { max-width: 42rem; padding: 2rem; margin: auto; }\nsection { background: white; padding: 1.5rem; border: 1px solid #ced7e2; border-radius: 12px; }\nbutton { padding: .55rem .8rem; margin-top: .65rem; font: inherit; }\nform + form { margin-top: .5rem; }\n</style>\n<main><h1>Cart</h1><section><ul><li>Insignia 5 cu. ft. electric range \u00b7 NS-RGRCESS4 \u00b7 $549.99\n  <form method=\"post\" action=\"/cart/remove\">\n    <button name=\"item\" value=\"oven\">Remove Insignia 5 cu. ft. electric range \u00b7 NS-RGRCESS4</button>\n  </form>\n</li><li>Haul away or move my old appliance \u00b7 $49.99\n  <form method=\"post\" action=\"/cart/remove\">\n    <button name=\"item\" value=\"haul-away\">Remove Haul away or move my old appliance</button>\n  </form>\n</li></ul>\n<p>Subtotal $599.98</p><a href=\"/\">Back to range</a></section></main>\n</html>\n",
+      "transitions": {
+        "GET /": "product-both",
+        "POST /cart/remove?item=oven": "cart-empty",
+        "POST /cart/remove?item=haul-away": "cart-oven"
+      }
+    }
+  }
+}

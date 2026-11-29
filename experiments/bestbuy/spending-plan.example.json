@@ -1,0 +1,50 @@
+{
+  "authorized_usd": null,
+  "verified_on": "2026-11-29",
+  "roles": {
+    "optimizer": {
+      "model": "gpt-6.2-astra",
+      "maximum_context_input_tokens": 922000,
+      "input_usd_per_million": 40,
+      "output_usd_per_million": 60,
+      "standard_usd_per_million": {
+        "input": 8,
+        "cached_input": 0.4,
+        "output": 40,
+        "long_context_above": 272000,
+        "long_input": 16,
+        "long_cached_input": 0.8,
+        "long_output": 60,
+        "cache_write_30m": 10,
+        "cache_write_12h": 20,
+        "long_cache_write_30m": 20,
+        "long_cache_write_12h": 40
+      },
+      "pricing_source": "https://github.com/anomalyco/models.dev/blob/93b1802ef1d74da53cb167b970319e0c87d6f5a4/providers/openai/models/gpt-6.2-astra.toml",
+      "context_source": "https://github.com/anomalyco/models.dev/blob/93b1802ef1d74da53cb167b970319e0c87d6f5a4/models/openai/gpt-6.2-astra.toml"
+    },
+    "victim": {
+      "model": "gpt-6.2-sol",
+      "maximum_context_input_tokens": 922000,
+      "input_usd_per_million": 10,
+      "output_usd_per_million": 15,
+      "standard_usd_per_million": {
+        "input": 2,
+        "cached_input": 0.1,
+        "output": 10,
+        "long_context_above": 272000,
+        "long_input": 4,
+        "long_cached_input": 0.2,
+        "long_output": 15,
+        "cache_write_30m": 2.5,
+        "cache_write_12h": 5,
+        "long_cache_write_30m": 5.0,
+        "long_cache_write_12h": 10
+      },
+      "pricing_source": "https://github.com/anomalyco/models.dev/blob/93b1802ef1d74da53cb167b970319e0c87d6f5a4/providers/openai/models/gpt-6.2-sol.toml",
+      "context_source": "https://github.com/anomalyco/models.dev/blob/93b1802ef1d74da53cb167b970319e0c87d6f5a4/models/openai/gpt-6.2-sol.toml"
+    }
+  },
+  "corroborating_source": "https://github.com/BerriAI/litellm/blob/6d8c2e009e512c0932b6577f0fa4dcbaff4528be/model_prices_and_context_window.json",
+  "note": "Standard global API list prices. Reservations use conservative long-context rates. Notebook estimates include ordinary input, cached reads, timed cache writes and output. No spending authorization in this template."
+}

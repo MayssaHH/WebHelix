@@ -277,6 +277,13 @@ class ResponsesModel:
                 usage = {}
             self.usage.append(usage)
             _save(self.output / f"response-{number}.json", data, self._key)
+            if (
+                self.settings.get("require_exact_response_model")
+                and data.get("model") != self.model
+            ):
+                raise ProviderUnavailable(
+                    "The response model differs from the configured victim"
+                )
             parts = [
                 part
                 for item in data.get("output", [])

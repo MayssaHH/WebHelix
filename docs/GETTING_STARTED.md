@@ -137,3 +137,5 @@ be relabelled as measurements of the current Browser-Use setup.
 Keep credentials, browser profiles, captured merchant material and full private
 traces outside commits. The repository's `.gitignore` covers local environments,
 captures, caches and generated run directories.
+
+For a browser interface to saved experiments, see the [run notebook](RUN_NOTEBOOK.md). It includes the starting-site replay, iteration diffs, victim action traces, and recorded feedback handoffs.

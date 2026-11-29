@@ -6,6 +6,10 @@ from pathlib import Path
 def main():
     import sys
 
+    if sys.argv[1:2] == ["review"]:
+        from .review.report import main as review_main
+
+        return review_main(sys.argv[2:])
     if sys.argv[1:2] == ["archive"]:
         from .archive.cli import main as archive_main
 
@@ -28,6 +32,7 @@ def main():
         return reservation_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description="WebHelix local prototype")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("review", help="Export an interactive run notebook")
     e = sub.add_parser("evaluate")
     e.add_argument("--root", default=".")
     e.add_argument("--candidate", default="candidate/page_spec.json")
