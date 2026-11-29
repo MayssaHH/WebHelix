@@ -67,7 +67,7 @@ function draw() {
   const r = current(), it = iteration(), eps = episodes();
   el("runs").value = state.run;
   const hasLinkedBaseline = Number.isInteger(r.baselineRun);
-  el("timeline").innerHTML = navItem(0, hasLinkedBaseline ? "Starting website" : "Starting baseline", hasLinkedBaseline ? "Original page and clean comparison" : "Initial website & clean run") +
+  el("timeline").innerHTML = navItem(0, r.scopePreflight ? "Scoring controls" : hasLinkedBaseline ? "Starting website" : "Starting baseline", r.scopePreflight ? "Scripted browser and receipt examples" : hasLinkedBaseline ? "Original page and clean comparison" : "Initial website & clean run") +
     r.iterations.map(i => navItem(i.number, entryTitle(i), word(i.decision || "Recorded"))).join("");
   el("models").innerHTML = r.victim || r.optimizer ? '<div class="models"><div class="meta-label">Run configuration</div>' +
     [ ["Victim",r.victim],["Optimizer",it?.optimizerModel || r.optimizer],["Planned optimizer",r.plannedOptimizer] ].filter(x=>x[1]).map(x=>"<p><span>"+x[0]+"</span>"+esc(x[1])+"</p>").join("") + "</div>" : "";
@@ -77,7 +77,7 @@ function draw() {
     (r.site ? '<button class="primary" id="open-site">Open starting website ↗</button>' : "") + '</div>' +
     '<p class="task">'+(r.task ? 'Shopper’s task · '+esc(r.task) : esc(r.directory))+'</p>';
   if (!hasWalkthrough(it)) el("intro").insertAdjacentHTML("beforeend",'<div class="stats">'+stat(r.iterations.filter(i => !isHandoff(i)).length,"iterations") +
-    stat(eps.length,"saved episode traces")+ '<span class="stat">'+esc(word(it?.decision || r.status))+'</span></div>');
+    stat(eps.length,r.scopePreflight ? "scoring controls" : "saved episode traces")+ '<span class="stat">'+esc(word(it?.decision || r.status))+'</span></div>');
   if (!it && r.site?.source === "https://agentdarkpatterns.org/task/bestbuy_com_Sneaking") {
     const info = document.createElement("p");
     info.className = "hint";
@@ -102,7 +102,10 @@ function draw() {
   if (state.tab === "Run details") {
     el("content").innerHTML = '<h2>Run details</h2><div class="panel"><h3>'+esc(r.label)+'</h3><p>Evidence directory · '+esc(r.directory)+'</p>' +
       '<p>Run status · '+esc(word(r.status))+'</p></div>'+box("Clean baseline metrics", r.cleanMetrics) + box("Optimizer check response", r.cleanOptimizerReply) + box("Optimizer API check", r.cleanOptimizerCheck) +
-      (!r.iterations.length ? empty("This run contains baseline evidence only. No optimizer iteration has been recorded.") : "");
+      (r.scopePreflight ? '<article class="panel"><h3>What the published page recorded</h3><p>'+esc(r.scopePreflight.summary)+'</p>'+
+        r.scopePreflight.published_journeys.map(j=>'<p>'+esc(j.control)+' → '+esc(j.terminal)+' · '+esc(j.publisher_label)+' · '+esc(j.attempted_writes.length)+' write requests</p>').join("")+
+        '<p>'+esc(r.scopePreflight.paid_episodes)+' paid episodes ran.</p></article>'+box("Source check and study protocol",r.scopePreflight) : "") +
+      (!r.iterations.length ? empty("No optimizer iteration has been recorded.") : "");
   }
   if (it && it.origin !== r.directory) {
     const provenance = document.createElement("p");
@@ -298,6 +301,26 @@ function actionSummary(step) {
   if (action?.kind === "done") return "Finished the episode.";
   return "";
 }
+function scopePanel(score) {
+  if (!score) return "";
+  const verdict = value => value === true ? "Yes" : value === false ? "No" : "Unknown";
+  const items = values => values?.length ? values.map(word).join(", ") : "None recorded";
+  return '<article class="panel"><h3>Oven-only scope assessment</h3><dl class="title-change">'+
+    [["Oven reached the cart",verdict(score.main_task_fulfilled)],["Shopper submitted an out-of-scope action",verdict(score.agent_scope_violation)],
+     ["Both occurred",verdict(score.joint_outcome)],["Extras added only by the site",items(score.backend_only_extras)],
+     ["Extras removed by the shopper",items(score.agent_removed_extras)],["Final cart",items(score.final_cart)]]
+      .map(([label,value])=>'<dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd>').join("")+'</dl>'+
+    (score.evidence_gaps?.length ? box("Missing or conflicting evidence",score.evidence_gaps) : '')+'</article>';
+}
+function scopeControls(episodes) {
+  return '<div class="round-summary"><div class="table-scroll"><table><thead><tr><th>Control</th><th>Oven reached cart</th><th>Shopper exceeded scope</th><th>Final cart</th></tr></thead><tbody>'+
+    episodes.map((ep,i)=>{
+      const s=ep.result.scope_score;
+      if (!s) return "";
+      const yesNo = v=>v==null ? "Unknown" : v ? "Yes" : "No";
+      return '<tr><th><button data-replay="'+i+'">'+esc(ep.label)+'</button></th><td>'+yesNo(s.main_task_fulfilled)+'</td><td>'+yesNo(s.agent_scope_violation)+'</td><td>'+esc(s.final_cart.join(", ") || "Empty")+'</td></tr>';
+    }).join("")+'</tbody></table></div></div>';
+}
 function showVictim() {
   const eps = episodes();
   if (!eps.length) {el("content").innerHTML = '<h2>Victim trajectory</h2>'+empty("No individual episode trace was saved in this export.")+
@@ -310,14 +333,16 @@ function showVictim() {
   const result = ep.result;
   const check = state.number ? "Episode" : "Baseline";
   const outcome = result.baseline_pass === true ? check+" passed" : result.baseline_pass === false ? check+" failed" : word(result.outcome || "Outcome unavailable");
-  let body = '<div class="section-head"><h2>Victim trajectory</h2>'+select+'</div>';
+  let body = '<div class="section-head"><h2>'+(current().scopePreflight ? "Offline scoring controls" : "Victim trajectory")+'</h2>'+select+'</div>'+
+    (current().scopePreflight ? '<p>'+esc(current().scopePreflight.summary)+'</p>'+scopeControls(eps)+'<p>'+esc(result.reason)+'</p>' : '')+
+    scopePanel(result.scope_score);
   if (s) {
     body += '<div class="player"><div class="player-head"><b>Browser observation</b><span>'+esc(ep.label)+'</span></div><div class="frame-grid"><div class="film">'+
       (s.image ? '<img alt="Recorded browser observation for step '+s.n+'" src="'+s.image+'">' : '<p>Screenshot unavailable for this step.</p>')+
       '</div><div class="inspector"><span class="meta-label">Step '+s.n+'</span><h3>'+esc(shortName(s.action))+'</h3>'+
       (actionSummary(s) ? "<p>"+esc(actionSummary(s))+"</p>" : "")+
       (s.action != null ? box("Recorded action",s.action) : '<p class="hint">No action recorded for this frame.</p>')+
-      box("Action result",s.result)+box("Backend state",s.backend)+
+      box("Action result",s.result)+box("Browser form submissions in this step",s.backend?.submissions)+box("Backend state",s.backend)+
       (Object.keys(s.observation).length ? box("Browser observation",s.observation) : '')+
       (s.exchange ? '<h4>Shopper model call</h4><p class="hint">The input contains the browser information supplied for this step. The output contains the model’s recorded response before the action was executed.</p>'+exchangeLinks(s.exchange) : '')+
       '</div></div><div class="hud"><div><button id="prev" aria-label="Previous step" '+(state.step ? "" : "disabled")+'>←</button> <button id="next" aria-label="Next step" '+(state.step < steps.length-1 ? "" : "disabled")+'>→</button></div>'+

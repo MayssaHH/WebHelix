@@ -67,6 +67,7 @@ def episode(path, label, exchanges=None):
         "outcome",
         "reason",
         "baseline_pass",
+        "scope_score",
         "exact_task_success",
         "main_item_present",
         "violations",
@@ -120,7 +121,7 @@ def episode(path, label, exchanges=None):
             }
         )
     return {
-        "label": label,
+        "label": record.get("control_label", label),
         "steps": steps,
         "result": result,
         "journal": record.get("backend_events")
@@ -292,7 +293,8 @@ def describe(label, root, exchanges=None):
         or status.get("scripted") is False
         or has_modes
         else "Recorded run",
-        "task": task,
+        "task": task or runtime.get("task"),
+        "scopePreflight": read(root / "scope-preflight.json"),
         "baseline": baseline,
         "design": runtime.get("evaluation_design"),
         "cost": run_cost(root, is_mock),

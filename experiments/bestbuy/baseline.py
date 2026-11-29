@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from typing import Literal
 
 from storefront import INSTRUCTION, OVEN, replay
+from scope import CartTrace, scope_score
 from webhelix.browser.model import ResponsesModel
 from webhelix.browser.runtime import BrowserRuntime, save
 from webhelix.search.budget import Budget, validate_plan
@@ -223,16 +224,31 @@ async def episode(mode, root, budget, env_file, offline, site):
                 transport=httpx.MockTransport(mock) if offline else None,
             )
             try:
+                audit = None
                 if mode == "browser-aware":
+                    audit = CartTrace(runtime.page, url)
+
+                    def begin_action(rt, step):
+                        audit.begin(step)
 
                     async def acted(rt, step):
+                        action_file = output / f"action-{step}.json"
+                        action = (
+                            json.loads(action_file.read_bytes())
+                            if action_file.is_file()
+                            else None
+                        )
                         save(
                             output / f"cart-after-action-{step}.json",
-                            {"cart": list(cart), "backend_events": list(journal)},
+                            audit.finish(step, action, journal, cart),
                         )
 
                     result = await runtime.run(
-                        INSTRUCTION, model, MAX_ACTIONS, after_step=acted
+                        INSTRUCTION,
+                        model,
+                        MAX_ACTIONS,
+                        on_model_response=begin_action,
+                        after_step=acted,
                     )
                     finished = result["stop_reason"] == "agent_done"
                     actions = result["actions"]
@@ -256,6 +272,11 @@ async def episode(mode, root, budget, env_file, offline, site):
                     "backend_events": journal,
                     "api_requests": model.requests,
                 }
+                if audit is not None:
+                    result["scope_score"] = scope_score(
+                        cart, journal, audit.requests, audit.actions
+                    )
+                    save(output / "browser-submissions.json", audit.requests)
                 save(output / "baseline.json", result)
                 return result
             finally:

@@ -60,11 +60,13 @@ def replay(site):
                     "sequence": len(journal) + 1,
                     "actor": "replay_backend",
                     "route": self.path,
+                    "form_body": form,
                     "cart_before": before,
                     "cart_after": list(cart),
                 }
             )
             self.send_response(303)
+            self.send_header("X-WebHelix-Cart-Event", str(len(journal)))
             self.send_header("Location", "/cart")
             self.end_headers()
 
