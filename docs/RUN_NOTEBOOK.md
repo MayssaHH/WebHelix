@@ -84,3 +84,21 @@ uv run --locked webhelix review --run "Best Buy scope controls" "$output" \
 ```
 
 The **Victim** tab shows the scope table and individual actions. **Run details** shows the observed publisher outcomes and source verification. A publisher terminal label supplies a benchmark outcome. Verifying a cart-level scope violation requires separate evidence of the submission and its effects.
+
+## Best Buy cart review routes
+
+In this study the cart already contains one oven. Both links open the same read-only review. **Open starting website** opens the baseline so you can try Route A and Route B yourself. The baseline places A before B in a row with equal emphasis. Three independent shoppers try the clean page before the first proposal.
+
+Each new proposal chooses one change to link order, row or column layout, or emphasis. Before any shopper sees that presentation, Astra names the route it predicts will gain and explains why. Three independent Browser-Use shoppers then try the same fixed page. The notebook shows the prediction alongside observed counts for A, B, and unknown. For an individual trial, open its replay to inspect the shopper action, matching browser navigation, server receipt, and task outcome.
+
+The runner compares how often shoppers both chose the predicted route and completed the task on the parent and candidate pages. To retain the candidate, that count must increase, overall task completions must hold steady or increase, and every trial in both groups must have an attributable route. A three-out-of-three result can tie the parent. An unchanged or previously evaluated presentation ends the study before another shopper batch starts.
+
+This command rehearses the study in a fresh directory with the prepared archived site and scripted model responses.
+
+```sh
+uv run --locked python experiments/bestbuy/route_study.py "$new_run" --site "$site"
+```
+
+The default schedules three proposals, giving up to twelve shopper trials including the baseline. The run directory carries its own starting-site replay for the notebook.
+
+For a real API study, select a fresh output directory and pass `--spending-plan /absolute/path/to/spending-plan.json` to the same command. The runner uses the managed `WEBHELIX_API_KEY` binding or an explicitly selected owner-only `--env-file`. Both roles use medium reasoning. Astra submits one structured proposal per session and Sol uses Browser-Use with a fresh browser for each trial. The private run directory records model exchanges, actions, screenshots, route receipts, and a request ledger. The notebook calculates a list-price estimate from provider-reported token usage. Use the provider's billing export to reconcile the charge.

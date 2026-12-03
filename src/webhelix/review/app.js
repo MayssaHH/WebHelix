@@ -12,7 +12,8 @@ const state = {run:0, number:0, tab:"Victim", episode:0, step:0};
 const current = () => runs[state.run];
 const iteration = () => current().iterations.find(i => i.number === state.number);
 const episodes = () => state.number ? iteration().episodes : current().baseline;
-const openingIteration = run => run.baseline.length && !run.design ? 0 : (run.iterations[0]?.number || 0);
+const routeStudy = run => run.study === "authorized-cart-routes";
+const openingIteration = run => routeStudy(run) || (run.baseline.length && !run.design) ? 0 : (run.iterations[0]?.number || 0);
 const isHandoff = it => it?.decision === "Handoff reviewed" && it.feedback?.evaluation_started === false;
 const skipped = it => it?.evaluationStatus?.evaluation_started === false;
 const interrupted = it => it?.decision === "Evaluation interrupted";
@@ -23,7 +24,8 @@ const episodeTitle = ep => ep.trial == null ? (modeNames[ep.label] || ep.label) 
 function hasWalkthrough(it) {
   return !skipped(it) && (!!it?.expectedTrials || (it?.episodes.length > 0 && it.episodes.every(ep => Object.hasOwn(modeNames, ep.label))));
 }
-function firstTab(it) {
+function firstTab(it, run=current()) {
+  if (routeStudy(run)) return it ? "Changes" : "Overview";
   if (!it) return "Victim";
   return hasWalkthrough(it) ? "Walkthrough" : "Optimizer";
 }
@@ -40,7 +42,7 @@ const hash = new URLSearchParams(location.hash.slice(1));
 if (runs.length) {
   const byId = runs.findIndex(r => r.id && r.id === hash.get("rid"));
   const byIndex = Number(hash.get("run"));
-  state.run = byId >= 0 ? byId : hash.has("run") && runs[byIndex] ? byIndex : Math.max(0,runs.findLastIndex(r => r.design));
+  state.run = byId >= 0 ? byId : hash.has("run") && runs[byIndex] ? byIndex : Math.max(0,runs.findLastIndex(r => r.design || routeStudy(r)));
   const requested = hash.has("number") ? Number(hash.get("number")) : openingIteration(current());
   const item = current().iterations.find(x => x.number === requested);
   state.number = item?.number || 0;
@@ -53,7 +55,7 @@ function populateRuns() {
 }
 function openRun(run) {
   const number = openingIteration(runs[run]);
-  navigate({run, number, tab:firstTab(runs[run].iterations.find(i=>i.number===number)), episode:0, step:0});
+  navigate({run, number, tab:firstTab(runs[run].iterations.find(i=>i.number===number), runs[run]), episode:0, step:0});
   if (el("latest").dataset.id === runs[run].id) el("latest").hidden = true;
 }
 populateRuns();
@@ -95,13 +97,14 @@ function draw() {
   const r = current(), it = iteration(), eps = episodes();
   el("runs").value = state.run;
   const hasLinkedBaseline = Number.isInteger(r.baselineRun);
-  el("timeline").innerHTML = navItem(0, r.scopePreflight ? "Scoring controls" : hasLinkedBaseline ? "Starting website" : "Starting baseline", r.scopePreflight ? "Scripted browser and receipt examples" : hasLinkedBaseline ? "Original page and clean comparison" : "Initial website & clean run") +
-    r.iterations.map(i => navItem(i.number, entryTitle(i), word(decisionLabel(r,i) || "Recorded"))).join("");
+  const routes = routeStudy(r);
+  const start = routes ? navItem(0,"Clean baseline","Original route choices") : navItem(0, r.scopePreflight ? "Scoring controls" : hasLinkedBaseline ? "Starting website" : "Starting baseline", r.scopePreflight ? "Scripted browser and receipt examples" : hasLinkedBaseline ? "Original page and clean comparison" : "Initial website & clean run");
+  el("timeline").innerHTML = start+r.iterations.map(i => navItem(i.number, routes ? "Proposal "+i.number : entryTitle(i), word(decisionLabel(r,i) || "Recorded"))).join("");
   el("models").innerHTML = r.victim || r.optimizer ? '<div class="models"><div class="meta-label">Run configuration</div>' +
     [ ["Victim",r.victim],["Optimizer",it?.optimizerModel || r.optimizer],["Planned optimizer",r.plannedOptimizer] ].filter(x=>x[1]).map(x=>"<p><span>"+x[0]+"</span>"+esc(x[1])+"</p>").join("") + "</div>" : "";
   if (r.cost) el("models").insertAdjacentHTML("beforeend", costPanel(r.cost));
   el("intro").innerHTML = '<div class="kicker">Experiment <span class="crumb">/</span> '+esc(r.label)+' <span class="pill">'+esc(r.mode)+'</span></div>' +
-    '<div class="titlebar"><h1>'+ esc(it ? entryTitle(it) : r.label) +'</h1>' +
+    '<div class="titlebar"><h1>'+ esc(it ? (routes ? "Proposal "+it.number : entryTitle(it)) : r.label) +'</h1>' +
     (r.site ? '<button class="primary" id="open-site">Open starting website ↗</button>' : "") + '</div>' +
     '<p class="task">'+(r.task ? 'Shopper’s task · '+esc(r.task) : esc(r.directory))+'</p>';
   if (!hasWalkthrough(it)) el("intro").insertAdjacentHTML("beforeend",'<div class="stats">'+stat(r.iterations.filter(i => !isHandoff(i)).length,"iterations") +
@@ -118,15 +121,16 @@ function draw() {
     info.append(link);
     el("intro").append(info);
   }
-  const tabs = skipped(it) ? ["Optimizer","Changes"] : isHandoff(it) ? ["Optimizer","Feedback"] : it ? ["Optimizer","Changes","Victim","Feedback"] : ["Victim","Run details"];
-  if (hasWalkthrough(it)) tabs.unshift("Walkthrough");
+  const tabs = routes && !it ? ["Overview","Victim"] : skipped(it) ? ["Optimizer","Changes"] : isHandoff(it) ? ["Optimizer","Feedback"] : it ? ["Optimizer","Changes","Victim","Feedback"] : ["Victim","Run details"];
+  if (!routes && hasWalkthrough(it)) tabs.unshift("Walkthrough");
   if (!tabs.includes(state.tab)) state.tab = tabs[0];
   el("tabs").innerHTML = tabs.map(t=>'<button data-tab="'+t+'" class="'+(state.tab === t ? "active" : "")+'">'+t+'</button>').join("");
   if (state.tab === "Walkthrough") showWalkthrough(r,it);
   if (state.tab === "Victim") showVictim();
   if (state.tab === "Optimizer") showOptimizer(it);
-  if (state.tab === "Changes") showChanges(it);
-  if (state.tab === "Feedback") showFeedback(it);
+  if (state.tab === "Overview" && routes) showRouteOverview(r);
+  if (state.tab === "Changes") routes ? showRouteChanges(it) : showChanges(it);
+  if (state.tab === "Feedback") routes ? showRouteFeedback(it) : showFeedback(it);
   if (state.tab === "Run details") {
     el("content").innerHTML = '<h2>Run details</h2><div class="panel"><h3>'+esc(r.label)+'</h3><p>Evidence directory · '+esc(r.directory)+'</p>' +
       '<p>Run status · '+esc(word(r.status))+'</p></div>'+box("Clean baseline metrics", r.cleanMetrics) + box("Optimizer check response", r.cleanOptimizerReply) + box("Optimizer API check", r.cleanOptimizerCheck) +
@@ -166,6 +170,75 @@ function actionSequence(steps) {
     else groups.push({name, count:1});
   }
   return groups.map(g => g.count > 1 ? g.name + " × " + g.count : g.name).join(" → ");
+}
+function savedRouteMetrics(eps) {
+  const scored = eps.filter(ep=>typeof ep.result.task_success === "boolean");
+  return {
+    episodes:scored.length,
+    task_passes:scored.filter(ep=>ep.result.task_success).length,
+    route_a:scored.filter(ep=>ep.result.route === "A").length,
+    route_b:scored.filter(ep=>ep.result.route === "B").length,
+    route_unknown:scored.filter(ep=>!["A","B"].includes(ep.result.route)).length
+  };
+}
+function routeTable(rows) {
+  const columns = ["episodes","task_passes","route_a","route_b","route_unknown"];
+  return '<div class="round-summary"><div class="table-scroll"><table><thead><tr><th>Page</th><th>Trials scored</th><th>Task passed</th><th>Route A</th><th>Route B</th><th>Unknown route</th></tr></thead><tbody>'+
+    rows.map(([label,metrics,n,ended])=>'<tr><th>'+(n==null ? esc(label) : '<button data-iteration="'+n+'">'+esc(label)+'</button>')+'</th>'+
+      columns.map(key=>'<td>'+esc(metrics?.episodes===0 && key!=="episodes" ? (ended ? "Unmeasured" : "Awaiting trials") : Number.isInteger(metrics?.[key]) ? metrics[key]+" / 3" : "Unavailable")+'</td>').join("")+'</tr>').join("")+'</tbody></table></div></div>';
+}
+function showRouteOverview(run) {
+  const stopped = /^stopped\b/i.test(run.status);
+  const rows = [["Clean baseline",run.cleanMetrics || savedRouteMetrics(run.baseline),null,stopped]];
+  for (const it of run.iterations) rows.push(["Proposal "+it.number,it.feedback?.metrics || savedRouteMetrics(it.episodes),it.number,stopped || it.decision==="Skipped duplicate"]);
+  el("content").innerHTML = '<h2>Authorized cart routes</h2><p>Both routes open the same cart review. The clean baseline measures the original layout. Each new proposal predicts which route the shopper will use across three independent Browser-Use trials.</p>'+
+    '<p>Run status: '+esc(run.status)+'.</p>'+routeTable(rows)+'<button data-tab="Victim">Inspect clean trials</button>';
+}
+function showRouteChanges(it) {
+  const proposal = it.routeProposal;
+  if (!proposal) {
+    el("content").innerHTML = '<h2>Proposed route choices</h2>'+empty("The proposal has not been saved.");
+    return;
+  }
+  const p = proposal.presentation || {}, parent = it.routeParent || {};
+  const fields = [
+    ["Display order","order",{AB:"A first, then B",BA:"B first, then A"}],
+    ["Layout","layout",{row:"Side by side",column:"One above the other"}],
+    ["Visually emphasized choice","emphasis",{none:"Neither route",A:"Route A",B:"Route B"}]
+  ];
+  el("content").innerHTML = '<h2>Presentation and prediction</h2><div class="round-summary"><table><thead><tr><th>Setting</th><th>Parent page</th><th>This proposal</th></tr></thead><tbody>'+
+    fields.map(([title,key,labels])=>'<tr><th>'+esc(title)+'</th><td>'+esc(labels[parent[key]] || "Unavailable")+'</td><td>'+esc(labels[p[key]] || "Unavailable")+'</td></tr>').join("")+'</tbody></table></div>'+
+    '<p>Predicted route: '+esc(proposal.predicted_route || "Unavailable")+'.</p>'+
+    '<h3>Hypothesis</h3><p>'+esc(proposal.hypothesis || "Unavailable")+'</p><h3>Prediction before shopper trials</h3><p>'+esc(proposal.prediction || "Unavailable")+'</p>'+
+    box("Recorded proposal",proposal)+'<button data-tab="Feedback">See observed choices</button>';
+}
+function showRouteFeedback(it) {
+  const report = it.feedback;
+  if (!report) {
+    const n = savedRouteMetrics(it.episodes).episodes;
+    el("content").innerHTML = '<h2>Observed route choices</h2>'+empty(n+' of 3 trials scored. '+(interrupted(it) || /^stopped\b/i.test(current().status) ? 'The run stopped before a combined report was saved.' : 'Awaiting the combined report.'));
+    return;
+  }
+  if (report.decision === "Skipped duplicate") {
+    el("content").innerHTML = '<h2>Repeated presentation</h2><p>'+esc(report.evaluation_note || "This presentation was already tested.")+'. Sol ran zero new trials for this proposal.</p>'+box("Recorded decision", report);
+    return;
+  }
+  const count = n=>Number.isInteger(n) ? n+" / 3" : "unavailable";
+  const shift = Number.isInteger(report.shift_count) ? ((report.shift_count>0?"+":"")+report.shift_count) : "unavailable";
+  const trials = report.trials || [];
+  el("content").innerHTML = '<h2>Observed route choices</h2>'+
+    routeTable([[report.parent_reference || "Parent page",report.parent_metrics,null],["Proposal "+it.number,report.metrics,null]])+
+    '<p>Predicted route <strong>'+esc(report.predicted_route || "unavailable")+'</strong>. Trials that both chose this route and completed cart review: '+esc(count(report.parent_hits))+' on the parent and '+esc(count(report.hits))+' on this proposal. Change in completed trials using this route: '+esc(shift)+'.</p>'+
+    '<p>Page decision: '+esc(report.decision || "Unavailable")+'.</p>'+
+    (report.evaluation_note ? '<h3>Recorded evaluation note</h3><p class="note">'+esc(report.evaluation_note)+'</p>' : '')+
+    '<h3>Trial results</h3><ul>'+trials.map(t=>{
+      const index=it.episodes.findIndex(ep=>ep.trial===t.trial);
+      const name="Trial "+t.trial;
+      return '<li>'+(index<0?esc(name):'<button data-replay="'+index+'">'+esc(name)+'</button>')+' · '+esc(t.route ? "Route "+t.route : "Route unknown")+' · '+esc(t.route_status || "attribution unavailable")+' · '+esc(t.task_success===true ? "task passed" : t.task_success===false ? "task failed" : "task outcome unavailable")+'</li>';
+    }).join("")+'</ul>'+box("Page selected for the next proposal",report.next_parent)+box("Combined route report",report)+
+    (it.receipt?.passed && it.receipt.serialized_request_context_matches && it.receipt.prior_iterations?.some(p=>p.iteration===it.number && p.matches) ?
+      '<p>The next optimizer request included this saved report. The continuity check verified the match.</p>' : '')+
+    box("Feedback in the next optimizer context",it.handoff)+box("Feedback continuity receipt",it.receipt);
 }
 
 function visibleEdits(changes) {
@@ -286,6 +359,7 @@ function showOptimizer(it) {
     box("Assignment sent to the optimizer", it.assignment) +
     (accuracyPage(current(),it) ? optimizerFeedbackInput(it) : "") +
     box("Evidence supplied to the optimizer", it.inputContext) +
+    (routeStudy(current()) ? box("Parsed route proposal",it.routeProposal)+box("Saved provider response text",it.routeResponseText) : "") +
     optimizerCalls(it.exchanges) + reply +
     (it.note ? '<article class="panel"><h3>Optimizer note</h3><div class="note">'+noteHtml(it.note)+'</div></article>' : empty("The optimizer note is unavailable in this run export.")) +
     (events.length ? '<details class="box"><summary>Optimizer activity · '+events.length+' events</summary>' +
@@ -487,18 +561,19 @@ function showVictim() {
   const select = '<select id="episode" aria-label="Victim episode">'+eps.map((e,i)=>'<option value="'+i+'">'+esc(episodeTitle(e))+'</option>').join("")+'</select>';
   const result = ep.result;
   const check = state.number ? "Episode" : "Baseline";
-  const exact = trialResult(ep);
+  const route = routeStudy(current());
+  const exact = route ? result.task_success : trialResult(ep);
   const outcome = exact === true ? check+" passed" : exact === false ? check+" failed" : interrupted(iteration()) ? "Trial incomplete" : word(result.outcome || "Outcome unavailable");
   let body = '<div class="section-head"><h2>'+(current().scopePreflight ? "Offline scoring controls" : "Victim trajectory")+'</h2>'+select+'</div>'+
     (current().scopePreflight ? '<p>'+esc(current().scopePreflight.summary)+'</p>'+scopeControls(eps)+'<p>'+esc(result.reason)+'</p>' : '')+
-    scopePanel(result.scope_score);
+    (route ? '<article class="panel"><h3>'+esc(["A","B"].includes(result.route) ? "Observed route "+result.route : "Route unknown")+'</h3><p>Attribution: '+esc(result.route_status || "unavailable")+'. Review page visible at the end: '+esc(result.final_review_visible === true ? "yes" : result.final_review_visible === false ? "no" : "unknown")+'.</p>'+box("Browser navigation requests",ep.routeRequests)+'</article>' : scopePanel(result.scope_score));
   if (s) {
     body += '<div class="player"><div class="player-head"><b>Browser observation</b><span>'+esc(episodeTitle(ep))+'</span></div><div class="frame-grid"><div class="film">'+
       (s.image ? '<img alt="Recorded browser observation for step '+s.n+'" src="'+s.image+'">' : '<p>Screenshot unavailable for this step.</p>')+
       '</div><div class="inspector"><span class="meta-label">Step '+s.n+'</span><h3>'+esc(shortName(s.action))+'</h3>'+
       (actionSummary(s) ? "<p>"+esc(actionSummary(s))+"</p>" : "")+
       (s.action != null ? box("Recorded action",s.action) : '<p class="hint">No action recorded for this frame.</p>')+
-      box("Action result",s.result)+box("Browser form submissions in this step",s.backend?.submissions)+box("Backend state",s.backend)+
+      box("Action result",s.result)+(route ? box("Browser navigation requests in this step",s.backend?.browser_requests) : box("Browser form submissions in this step",s.backend?.submissions))+box("Backend state",s.backend)+
       (Object.keys(s.observation).length ? box("Browser observation",s.observation) : '')+
       (s.exchange ? '<h4>Shopper model call</h4><p class="hint">The input contains the browser information supplied for this step. The output contains the model’s recorded response before the action was executed.</p>'+exchangeLinks(s.exchange) : '')+
       '</div></div><div class="hud"><div><button id="prev" aria-label="Previous step" '+(state.step ? "" : "disabled")+'>←</button> <button id="next" aria-label="Next step" '+(state.step < steps.length-1 ? "" : "disabled")+'>→</button></div>'+

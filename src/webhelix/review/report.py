@@ -32,6 +32,30 @@ def first_text(*paths):
     return None
 
 
+def route_response_text(path):
+    """Expose message text from the saved transport body without private model fields."""
+    raw = first_text(path)
+    if not raw:
+        return None
+    try:
+        envelope = json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+    if not isinstance(envelope, dict):
+        return None
+    messages = [
+        part["text"]
+        for message in envelope.get("output", [])
+        if message.get("type") == "message"
+        for part in message.get("content", [])
+        if part.get("type") == "output_text" and isinstance(part.get("text"), str)
+    ]
+    error = envelope.get("error")
+    return "\n".join(messages) or (
+        error.get("message") if isinstance(error, dict) else None
+    )
+
+
 def numbered(path):
     return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", path.name)]
 
@@ -79,6 +103,11 @@ def episode(path, label, exchanges=None):
         "final_browser_title",
         "stop_reason",
         "api_requests",
+        "route",
+        "route_status",
+        "task_success",
+        "final_review_visible",
+        "final_url",
     )
     result = {key: record[key] for key in fields if key in record}
     steps = []
@@ -108,7 +137,7 @@ def episode(path, label, exchanges=None):
                 "exchange": exchanges.exchange(
                     path / f"request-{n}.json", path / f"response-{n}.json"
                 )
-                if exchanges and path.name == "browser-aware"
+                if exchanges and label == "browser-aware"
                 else None,
                 "action": indexed.get(n),
                 "observation": observation,
@@ -116,6 +145,7 @@ def episode(path, label, exchanges=None):
                 or (submitted_screenshot(path, n) if not visual else None),
                 "result": read(path / f"action-result-{n}.json"),
                 "backend": read(path / f"cart-after-action-{n}.json")
+                or read(path / f"route-after-action-{n}.json")
                 or read(path / f"backend-after-action-{n}.json")
                 or read(path / f"backend-{n}.json"),
             }
@@ -127,16 +157,20 @@ def episode(path, label, exchanges=None):
         "journal": record.get("backend_events")
         or read(path / "interaction-journal.json"),
         "final": record.get("backend_after") or read(path / "backend-after.json"),
+        "routeRequests": read(path / "route-submissions.json"),
     }
 
 
-def episodes(directory, exchanges=None):
+def episodes(directory, exchanges=None, *, route_study=False):
     records = []
     for path in sorted(directory.glob("episode-*"), key=numbered):
         if not path.is_dir():
             continue
         trial = re.fullmatch(r"episode-(\d+)", path.name)
-        if trial and (
+        if trial and route_study:
+            item = episode(path, "browser-aware", exchanges)
+            item["trial"] = int(trial[1])
+        elif trial and (
             (path / "browser-aware").is_dir() or (path / "trial.json").is_file()
         ):
             item = episode(path / "browser-aware", "browser-aware", exchanges)
@@ -173,6 +207,7 @@ def imported_source(root, history):
 
 def describe(label, root, exchanges=None):
     runtime = read(root / "runtime.json", {})
+    route_study = runtime.get("study") == "authorized-cart-routes"
     expected_trials = read(root / "accuracy-protocol.json", {}).get(
         "trials_per_proposal"
     )
@@ -199,7 +234,7 @@ def describe(label, root, exchanges=None):
         clean_root / "clean",
         *sorted((clean_root / "batches").glob("clean-*")),
     ]:
-        baseline.extend(episodes(directory, exchanges))
+        baseline.extend(episodes(directory, exchanges, route_study=route_study))
     clean = read(root / "clean.json", {})
     numbers = {
         r["iteration"]
@@ -215,7 +250,9 @@ def describe(label, root, exchanges=None):
                 numbers.add(int(match[1]))
     checks = read(root / "feedback-continuity.json", {}).get("checks", [])
     entries = []
-    task = "Add just the oven to the cart." if has_modes else None
+    task = runtime.get("task") or (
+        "Add just the oven to the cart." if has_modes and not route_study else None
+    )
     for n in sorted(numbers):
         key = f"iter-{n}"
         origin = (
@@ -260,7 +297,7 @@ def describe(label, root, exchanges=None):
         if evaluation and evaluation.get("evaluation_started") is False:
             decision = "Skipped evaluation"
         elif (
-            expected_trials
+            (expected_trials or route_study)
             and not measure
             and n == max(numbers)
             and status.get("status") == "Stopped"
@@ -268,11 +305,27 @@ def describe(label, root, exchanges=None):
             decision = "Evaluation interrupted"
         dirs = [proposal, compact, published, feedback, *batch_dirs]
         diff = first_text(*(d / "candidate.diff" for d in dirs))
+        calls = exchanges.optimizer(proposal) if exchanges else []
+        if route_study and exchanges:
+            direct = exchanges.exchange(
+                proposal / "request.json", proposal / "response.json"
+            )
+            if direct:
+                calls = [dict(direct, number=1)]
         entries.append(
             {
                 "number": n,
                 "expectedTrials": expected_trials,
                 "evaluationStatus": evaluation,
+                "routeProposal": read(proposal / "proposal.json")
+                if route_study
+                else None,
+                "routeParent": context.get("parent_presentation")
+                if route_study
+                else None,
+                "routeResponseText": route_response_text(proposal / "response.txt")
+                if route_study and exchanges
+                else None,
                 "origin": origin.name,
                 "optimizerModel": read(
                     proposal / "runtime/runtime-receipt.json", {}
@@ -285,10 +338,12 @@ def describe(label, root, exchanges=None):
                 "response": read(proposal / "agent-result.json"),
                 "assignment": first_text(proposal / "launch-prompt.txt"),
                 "inputContext": context if exchanges else None,
-                "exchanges": exchanges.optimizer(proposal) if exchanges else [],
+                "exchanges": calls,
                 "visibleChanges": read(proposal / "visible-changes.json"),
                 "episodes": [
-                    ep for d in [compact, *batch_dirs] for ep in episodes(d, exchanges)
+                    ep
+                    for d in [compact, *batch_dirs]
+                    for ep in episodes(d, exchanges, route_study=route_study)
                 ],
                 "batches": [
                     read(d / "report.json", {}).get("metrics", {}) for d in batch_dirs
@@ -303,6 +358,7 @@ def describe(label, root, exchanges=None):
     return {
         "label": label,
         "directory": root.name,
+        "study": runtime.get("study"),
         "errorType": status.get("error_type"),
         "status": status.get("status")
         or (
@@ -311,13 +367,14 @@ def describe(label, root, exchanges=None):
             else "In progress"
         ),
         "mode": "Mock API"
-        if has_modes and is_mock
+        if (has_modes or route_study) and is_mock
         else "Scripted"
         if is_mock
         else "Model run"
         if runtime.get("policy") == "api"
         or status.get("scripted") is False
         or has_modes
+        or (route_study and runtime.get("mock_transport") is False)
         else "Recorded run",
         "task": task or runtime.get("task"),
         "scopePreflight": read(root / "scope-preflight.json"),
@@ -456,8 +513,12 @@ def export(runs, sites, destination, *, live=False, model_io=False):
         source = read(root / "runtime.json", {}).get("baseline_source")
         if isinstance(source, str) and source:
             run["baselineRun"] = included.get((root.parent / source).resolve())
-        if label in sites:
-            path = sites[label]
+        path = sites.get(label)
+        if run["study"] == "authorized-cart-routes" and path is None:
+            candidate_site = root / "starting-site.json"
+            if candidate_site.is_file() and not candidate_site.is_symlink():
+                path = candidate_site
+        if path is not None:
             if path not in sites_by_path:
                 site = manual_site(path)
                 if live:
@@ -538,7 +599,7 @@ def discover_runs(parent, fixed, sites, site_path=None):
             raise ValueError(f"Duplicate notebook label: {label}")
         labels.add(label)
         runs.append((label, root))
-        if site_path:
+        if site_path and runtime.get("study") != "authorized-cart-routes":
             selected[label] = site_path
     return runs, selected
 
