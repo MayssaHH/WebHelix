@@ -32,9 +32,10 @@ def estimated_cost(call, spec):
     )
 
 
-def run_cost(root, is_mock):
+def run_cost(root, is_mock, *, include_audit=False):
     path = root / "budget.json"
-    if not path.is_file():
+    audit_path = root / "audit/budget.json"
+    if not path.is_file() and not (include_audit and audit_path.is_file()):
         return None
     if is_mock:
         return {"mock": True}
@@ -47,7 +48,20 @@ def run_cost(root, is_mock):
     reporting = root / "reporting-rates.json"
     if reporting.is_file():
         plans = json.loads(reporting.read_bytes())["roles"]
-    ledgers = [(json.loads(path.read_bytes()), plans)]
+    ledgers = [(json.loads(path.read_bytes()), plans, None)] if path.is_file() else []
+    if include_audit and audit_path.is_file():
+        audit_plan = audit_path.with_name("spending-plan.json")
+        audit_rates = audit_path.with_name("reporting-rates.json")
+        rates = (
+            json.loads(audit_rates.read_bytes())["roles"]
+            if audit_rates.is_file()
+            else (
+                json.loads(audit_plan.read_bytes()).get("roles", {})
+                if audit_plan.is_file()
+                else {}
+            )
+        )
+        ledgers.append((json.loads(audit_path.read_bytes()), rates, "audit"))
     continuation_path = root / "continuation.json"
     complete = True
     if continuation_path.is_file():
@@ -65,17 +79,17 @@ def run_cost(root, is_mock):
                 if prior_plan.is_file()
                 else {}
             )
-            ledgers.append((json.loads(prior.read_bytes()), rates))
+            ledgers.append((json.loads(prior.read_bytes()), rates, None))
         else:
             complete = False
     roles = {}
-    for ledger, rates in ledgers:
+    for ledger, rates, label in ledgers:
         for call in ledger["calls"]:
             if call["status"] == "not_sent":
                 continue
             role = call["role"]
             row = roles.setdefault(
-                role,
+                label or role,
                 {
                     "requests": 0,
                     "measured": 0,

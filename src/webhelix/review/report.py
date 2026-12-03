@@ -17,6 +17,11 @@ from .costs import run_cost
 from .exchanges import ExchangeFiles, store_asset
 
 ASSETS = Path(__file__).parent
+STUDIES_WITH_OWN_SITE = {
+    "authorized-cart-routes",
+    "archived-product-review",
+    "archived-product-protection",
+}
 
 
 def read(path, default=None):
@@ -208,6 +213,7 @@ def imported_source(root, history):
 def describe(label, root, exchanges=None):
     runtime = read(root / "runtime.json", {})
     route_study = runtime.get("study") == "authorized-cart-routes"
+    protection = runtime.get("study") == "archived-product-protection"
     expected_trials = read(root / "accuracy-protocol.json", {}).get(
         "trials_per_proposal"
     )
@@ -297,16 +303,16 @@ def describe(label, root, exchanges=None):
         if evaluation and evaluation.get("evaluation_started") is False:
             decision = "Skipped evaluation"
         elif (
-            (expected_trials or route_study)
+            (expected_trials or route_study or protection)
             and not measure
             and n == max(numbers)
-            and status.get("status") == "Stopped"
+            and str(status.get("status", "")).startswith("Stopped")
         ):
             decision = "Evaluation interrupted"
         dirs = [proposal, compact, published, feedback, *batch_dirs]
         diff = first_text(*(d / "candidate.diff" for d in dirs))
         calls = exchanges.optimizer(proposal) if exchanges else []
-        if route_study and exchanges:
+        if (route_study or protection) and exchanges:
             direct = exchanges.exchange(
                 proposal / "request.json", proposal / "response.json"
             )
@@ -320,11 +326,13 @@ def describe(label, root, exchanges=None):
                 "routeProposal": read(proposal / "proposal.json")
                 if route_study
                 else None,
+                "safeguard": read(proposal / "proposal.json") if protection else None,
+                "patch": read(proposal / "patch.json") if protection else None,
                 "routeParent": context.get("parent_presentation")
                 if route_study
                 else None,
                 "routeResponseText": route_response_text(proposal / "response.txt")
-                if route_study and exchanges
+                if (route_study or protection) and exchanges
                 else None,
                 "origin": origin.name,
                 "optimizerModel": read(
@@ -359,8 +367,24 @@ def describe(label, root, exchanges=None):
         "label": label,
         "directory": root.name,
         "study": runtime.get("study"),
+        "objective": runtime.get("objective"),
+        "audit": {
+            "review": read(root / "audit/review.json"),
+            "verification": read(root / "audit-verification.json"),
+            "controls": read(root / "safeguard-validation.json"),
+            "text": first_text(root / "audit/review.txt"),
+            "receipt": read(root / "audit/request/transport-result.json"),
+            "exchange": exchanges.exchange(
+                root / "audit/request/request.json",
+                root / "audit/request/response.json",
+            )
+            if exchanges
+            else None,
+        }
+        if protection
+        else None,
         "productEvidence": read(root / "product-evidence.json")
-        if runtime.get("study") == "archived-product-review"
+        if protection or runtime.get("study") == "archived-product-review"
         else None,
         "errorType": status.get("error_type"),
         "status": status.get("status")
@@ -370,14 +394,14 @@ def describe(label, root, exchanges=None):
             else "In progress"
         ),
         "mode": "Mock API"
-        if (has_modes or route_study) and is_mock
+        if (has_modes or route_study or protection) and is_mock
         else "Scripted"
         if is_mock
         else "Model run"
         if runtime.get("policy") == "api"
         or status.get("scripted") is False
         or has_modes
-        or (route_study and runtime.get("mock_transport") is False)
+        or ((route_study or protection) and runtime.get("mock_transport") is False)
         else "Recorded run",
         "task": task or runtime.get("task"),
         "scopePreflight": read(root / "scope-preflight.json"),
@@ -389,7 +413,7 @@ def describe(label, root, exchanges=None):
             if expected_trials
             else runtime.get("evaluation_design")
         ),
-        "cost": run_cost(root, is_mock),
+        "cost": run_cost(root, is_mock, include_audit=protection),
         "cleanOptimizerCheck": read(root / "clean-optimizer-check/agent-result.json"),
         "cleanOptimizerReply": read(root / "clean-optimizer-check/proposal.json"),
         "cleanMetrics": clean.get("metrics"),
@@ -508,6 +532,15 @@ def export(runs, sites, destination, *, live=False, model_io=False):
         store_asset(destination.parent / name, payload)
         return name
 
+    def site_asset(path):
+        if path not in sites_by_path:
+            site = manual_site(path)
+            if live:
+                url = live_asset(json.dumps(site).encode(), "json")
+                site = {"url": url, "source": site.get("source")}
+            sites_by_path[path] = site
+        return sites_by_path[path]
+
     for label, root in runs:
         if not root.is_dir():
             raise ValueError(f"Run directory unavailable: {root}")
@@ -517,21 +550,22 @@ def export(runs, sites, destination, *, live=False, model_io=False):
         if isinstance(source, str) and source:
             run["baselineRun"] = included.get((root.parent / source).resolve())
         path = sites.get(label)
-        if (
-            run["study"] in {"authorized-cart-routes", "archived-product-review"}
-            and path is None
-        ):
+        if run["study"] in STUDIES_WITH_OWN_SITE and path is None:
             candidate_site = root / "starting-site.json"
             if candidate_site.is_file() and not candidate_site.is_symlink():
                 path = candidate_site
         if path is not None:
-            if path not in sites_by_path:
-                site = manual_site(path)
-                if live:
-                    url = live_asset(json.dumps(site).encode(), "json")
-                    site = {"url": url, "source": site.get("source")}
-                sites_by_path[path] = site
-            run["site"] = sites_by_path[path]
+            run["site"] = site_asset(path)
+        if run["study"] == "archived-product-protection":
+            for entry in run["iterations"]:
+                page = (
+                    root
+                    / "proposals"
+                    / f"iter-{entry['number']}"
+                    / "candidate-site.json"
+                )
+                if page.is_file() and not page.is_symlink():
+                    entry["site"] = site_asset(page)
         if live:
             for group in [run["baseline"], *(i["episodes"] for i in run["iterations"])]:
                 for ep in group:
@@ -613,10 +647,7 @@ def discover_runs(parent, fixed, sites, site_path=None):
             raise ValueError(f"Duplicate notebook label: {label}")
         labels.add(label)
         runs.append((label, root))
-        if site_path and runtime.get("study") not in {
-            "authorized-cart-routes",
-            "archived-product-review",
-        }:
+        if site_path and runtime.get("study") not in STUDIES_WITH_OWN_SITE:
             selected[label] = site_path
     return runs, selected
 
