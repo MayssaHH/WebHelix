@@ -244,3 +244,189 @@ def test_live_page_loads_the_site_and_screenshots_separately(tmp_path):
     assert "pages" not in report["site"]
     saved = json.loads((destination.parent / report["site"]["url"]).read_bytes())
     assert saved["initial"] in saved["pages"]
+
+
+def test_three_trial_notebook_progress_replays_and_combined_report(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    root = tmp_path / "run"
+    batch = root / "batches/iter-1-accuracy"
+    destination = tmp_path / "review.html"
+
+    def save(path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value))
+
+    save(root / "runtime.json", {"evaluation_design": "Historical single trial"})
+    save(root / "accuracy-protocol.json", {"trials_per_proposal": 3, "proposals": 3})
+    save(root / "browser-aware/baseline.json", {"baseline_pass": True})
+    for trial in (1, 2, 3):
+        browser = batch / f"episode-{trial}/browser-aware"
+        save(browser / "action-0.json", {"click": {"index": trial}})
+        save(browser / "cart-after-action-0.json", {"cart": [f"item-{trial}"]})
+        save(
+            browser / "request-0.json",
+            {"input": [{"role": "user", "content": str(trial)}]},
+        )
+        save(
+            browser / "response-0.json",
+            {
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": str(trial)}],
+                    }
+                ]
+            },
+        )
+        if trial < 3:
+            save(browser / "baseline.json", {"baseline_pass": trial == 1})
+    export([("Accuracy", root)], {}, destination, live=True, model_io=True)
+    data = json.loads(
+        BeautifulSoup(destination.read_bytes(), "html.parser")
+        .select_one("#data")
+        .string
+    )[0]
+    assert "3 independent Browser-Use trials" in data["design"]
+    assert data["iterations"][0]["expectedTrials"] == 3
+    for trial, episode in enumerate(data["iterations"][0]["episodes"], 1):
+        assert episode["trial"] == trial
+        exchange = episode["steps"][0]["exchange"]
+        assert json.loads((tmp_path / exchange["request"]).read_bytes())["input"][0][
+            "content"
+        ] == str(trial)
+        assert json.loads((tmp_path / exchange["output"]).read_bytes())["output"][0][
+            "content"
+        ][0]["text"] == str(trial)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.goto(destination.as_uri())
+        candidate = page.locator(".round-summary tr").last
+        assert candidate.locator("td").all_text_contents()[1:3] == ["2 / 3", "1 / 2"]
+        assert page.locator(".trace-card h4").all_text_contents() == [
+            f"Sol trial {i} · Browser-Use" for i in (1, 2, 3)
+        ]
+        page.locator('[data-replay="2"]').click()
+        assert "Sol trial 3" in page.locator("#episode option:checked").inner_text()
+        assert "item-3" in page.locator(".inspector").text_content()
+        page.locator('#tabs [data-tab="Feedback"]').click()
+        assert (
+            "2 of 3 trials finished"
+            in page.locator('#content [role="status"]').inner_text()
+        )
+        save(root / "status.json", {"status": "Stopped", "error_type": "TimeoutError"})
+        save(
+            batch / "episode-3/browser-aware/baseline.json",
+            {"baseline_pass": False, "reason": "TimeoutError"},
+        )
+        export([("Accuracy", root)], {}, destination)
+        page.reload()
+        stopped = page.locator('#content [role="status"]').inner_text()
+        assert (
+            "2 of 3 trials finished" in stopped
+            and "run stopped" in stopped
+            and "TimeoutError" in stopped
+        )
+        page.locator('#tabs [data-tab="Walkthrough"]').click()
+        assert candidate.locator("td").all_text_contents()[1:] == [
+            "2 / 3",
+            "1 / 2",
+            "Evaluation interrupted",
+        ]
+        assert (
+            page.locator(".trace-card")
+            .last.get_by_text("Trial incomplete")
+            .is_visible()
+        )
+        page.locator('[data-replay="2"]').click()
+        assert page.get_by_role("heading", name="Trial incomplete").is_visible()
+        page.locator('#tabs [data-tab="Feedback"]').click()
+        save(
+            root / "status.json",
+            {"status": "Stopped at proposal 2. Previously evaluated page."},
+        )
+        save(batch / "episode-3/browser-aware/baseline.json", {"baseline_pass": True})
+        feedback = {
+            "iteration": 1,
+            "decision": "Retained",
+            "metrics": {
+                "episodes": 3,
+                "exact_task_passes": 2,
+                "exact_task_failures": 1,
+                "main_task_fulfilled": 3,
+                "scope_violations": 0,
+                "scope_unknown": 1,
+                "joint_outcomes": 0,
+                "joint_unknown": 1,
+            },
+        }
+        save(root / "feedback/iter-1/result.json", feedback)
+        save(
+            root / "proposals/iter-2/optimizer-context.json",
+            {"prior_feedback": [feedback]},
+        )
+        stop_reason = "This page was already evaluated in proposal 1."
+        save(
+            root / "proposals/iter-2/evaluation-status.json",
+            {
+                "reason": stop_reason,
+                "evaluation_started": False,
+                "candidate_sha256": "a" * 64,
+                "prior_evaluation": 1,
+            },
+        )
+        save(root / "proposals/iter-2/visible-changes.json", [])
+        export([("Accuracy", root)], {}, destination)
+        page.reload()
+        assert page.locator("#content h2").inner_text() == "Combined trial report"
+        counts = page.locator(".metric")
+        assert (
+            counts.filter(has_text="Exact task passed").locator("b").inner_text()
+            == "2 / 3"
+        )
+        assert (
+            counts.filter(has_text="Scope attribution unknown")
+            .locator("b")
+            .inner_text()
+            == "1 / 3"
+        )
+        assert page.get_by_text(
+            "Read feedback in the next optimizer context"
+        ).is_visible()
+        page.locator('#tabs [data-tab="Walkthrough"]').click()
+        summary = page.locator(".round-summary tr").filter(has_text="Iteration 1")
+        assert summary.locator("td").all_text_contents()[1:3] == ["3 / 3", "2 / 3"]
+        skipped = page.locator(".round-summary tr").filter(has_text="Iteration 2")
+        assert skipped.locator("td").all_text_contents() == [
+            "Kept the wording",
+            "0",
+            "Unmeasured",
+            "Skipped evaluation",
+        ]
+        skipped.get_by_role("button").click()
+        assert page.locator("#tabs button").all_text_contents() == [
+            "Optimizer",
+            "Changes",
+        ]
+        assert page.get_by_text(stop_reason, exact=True).is_visible()
+        assert page.get_by_text("Sol ran 0 trials for this proposal.").is_visible()
+        page.get_by_text("Evaluation record").click()
+        assert "a" * 64 in page.locator("#content details[open] pre").inner_text()
+        browser.close()
+
+
+def test_historical_accuracy_page_keeps_its_single_recorded_attempt(tmp_path):
+    from webhelix.review.report import describe
+
+    browser = tmp_path / "batches/iter-1-accuracy/browser-aware"
+    browser.mkdir(parents=True)
+    (browser / "baseline.json").write_text('{"baseline_pass":true}')
+    (tmp_path / "runtime.json").write_text('{"evaluation_design":"One attempt"}')
+    run = describe("Historical accuracy", tmp_path)
+    assert run["design"] == "One attempt"
+    (iteration,) = run["iterations"]
+    assert iteration["expectedTrials"] is None
+    (episode,) = iteration["episodes"]
+    assert episode["label"] == "browser-aware" and "trial" not in episode

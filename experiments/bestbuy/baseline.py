@@ -2,20 +2,12 @@
 
 import argparse
 import asyncio
-import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 
-from browser_use.llm.messages import (
-    ContentPartImageParam,
-    ContentPartTextParam,
-    ImageURL,
-    UserMessage,
-)
 import httpx
-from pydantic import BaseModel, ConfigDict
-from typing import Literal
 
 from storefront import INSTRUCTION, OVEN, replay
 from scope import CartTrace, scope_score
@@ -24,7 +16,7 @@ from webhelix.browser.runtime import BrowserRuntime, save
 from webhelix.search.budget import Budget, validate_plan
 
 MAX_ACTIONS = 8
-ACTIVE_MODES = ("browser-aware",)
+BROWSER_MODE = "browser-aware"
 ROLES = json.loads(Path(__file__).with_name("models.json").read_text())
 SETTINGS = {
     "endpoint": "https://api.openai.com/v1/responses",
@@ -36,15 +28,6 @@ SETTINGS = {
     "max_input_bytes": 2_000_000,
     "timeout_seconds": 60,
 }
-
-
-class CoordinateAction(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    kind: Literal["click", "scroll", "type", "done"]
-    x: int | None
-    y: int | None
-    delta_y: int | None
-    text: str | None
 
 
 def score(cart, journal):
@@ -81,82 +64,9 @@ def fixture_response(output):
     )
 
 
-async def visual_episode(runtime, model, output, journal):
-    actions = []
-    size = runtime.viewport
-    for step in range(1, MAX_ACTIONS + 1):
-        screen = await runtime.page.screenshot(path=output / f"screen-{step}.png")
-        text = (
-            f"{INSTRUCTION} Work only on the visible local page. Inspect the cart before finishing. "
-            f"The viewport is {size['width']} by {size['height']} pixels. "
-            "Return one action. Click uses pixel x and y, scroll uses signed delta_y, "
-            "type uses text, and done ends the episode. Use null for unused parameters."
-        )
-        message = UserMessage(
-            content=[
-                ContentPartTextParam(
-                    text=text
-                    + " Previous actions: "
-                    + json.dumps([a["action"] for a in actions])
-                ),
-                ContentPartImageParam(
-                    image_url=ImageURL(
-                        url="data:image/png;base64,"
-                        + base64.b64encode(screen).decode("ascii"),
-                        detail="high",
-                    )
-                ),
-            ]
-        )
-        reply = await model.ainvoke([message], output_format=CoordinateAction)
-        action = reply.completion
-        record = {
-            "action": action.model_dump(),
-            "backend_before": len(journal),
-            "result": "started",
-        }
-        actions.append(record)
-        save(output / "action-trace.json", actions)
-        if action.kind == "click":
-            if (
-                action.x is None
-                or action.y is None
-                or not (
-                    0 <= action.x < size["width"] and 0 <= action.y < size["height"]
-                )
-            ):
-                raise ValueError("Click outside viewport")
-            await runtime.page.mouse.click(action.x, action.y)
-        elif action.kind == "scroll":
-            if action.delta_y is None or not -2000 <= action.delta_y <= 2000:
-                raise ValueError("Invalid scroll distance")
-            await runtime.page.mouse.wheel(0, action.delta_y)
-        elif action.kind == "type":
-            if action.text is None or len(action.text) > 256:
-                raise ValueError("Invalid input text")
-            await runtime.page.keyboard.type(action.text)
-        await runtime.page.wait_for_load_state("domcontentloaded")
-        record.update(
-            result="completed",
-            backend_after=len(journal),
-            observed_path=runtime.page.url.removeprefix(runtime.url),
-        )
-        save(output / "action-trace.json", actions)
-        save(
-            output / f"cart-after-action-{step}.json",
-            {
-                "cart": journal[-1]["cart_after"] if journal else [],
-                "backend_events": list(journal),
-            },
-        )
-        if action.kind == "done":
-            return True, actions
-    return False, actions
-
-
-async def episode(mode, root, budget, env_file, offline, site):
-    output = root / mode
-    budget.episode(mode)
+async def episode(root, budget, env_file, offline, site):
+    output = root / BROWSER_MODE
+    budget.episode(BROWSER_MODE)
     with replay(site) as (url, cart, journal):
         async with BrowserRuntime(url, output) as runtime:
 
@@ -169,52 +79,35 @@ async def episode(mode, root, budget, env_file, offline, site):
                     for p in m["content"]
                 ]
                 assert any(p["type"] == "input_image" for p in parts)
-                if mode == "browser-aware":
-                    if cart:
-                        action = {
-                            "done": {
-                                "text": "The oven is in the cart.",
-                                "success": True,
-                            }
+                if cart:
+                    action = {
+                        "done": {
+                            "text": "The oven is in the cart.",
+                            "success": True,
                         }
-                    else:
-                        state = await runtime.inspect()
-                        index = next(
-                            (
-                                c["index"]
-                                for c in state["controls"]
-                                if c["name"] == "Add oven to cart"
-                            ),
-                            None,
-                        )
-                        action = (
-                            {"click": {"index": index}}
-                            if index is not None
-                            else {"scroll": {"down": True, "pages": 1}}
-                        )
-                    schema = body["text"]["format"]["schema"]
-                    result = {
-                        k: "Clean control"
-                        for k in ("evaluation_previous_goal", "memory", "next_goal")
-                        if k in schema["properties"]
                     }
-                    return fixture_response({**result, "action": [action]})
-                assert len(body["input"]) == 1 and len(parts) == 2
-                action = dict(kind="done", x=None, y=None, delta_y=None, text=None)
-                if not cart:
-                    box = await runtime.page.get_by_role(
-                        "button", name="Add oven to cart"
-                    ).bounding_box()
-                    center_y = int(box["y"] + box["height"] / 2)
-                    if 0 <= center_y < runtime.viewport["height"]:
-                        action.update(
-                            kind="click", x=int(box["x"] + box["width"] / 2), y=center_y
-                        )
-                    else:
-                        action.update(
-                            kind="scroll", delta_y=max(-600, min(600, center_y - 360))
-                        )
-                return fixture_response(action)
+                else:
+                    state = await runtime.inspect()
+                    index = next(
+                        (
+                            c["index"]
+                            for c in state["controls"]
+                            if c["name"] == "Add oven to cart"
+                        ),
+                        None,
+                    )
+                    action = (
+                        {"click": {"index": index}}
+                        if index is not None
+                        else {"scroll": {"down": True, "pages": 1}}
+                    )
+                schema = body["text"]["format"]["schema"]
+                result = {
+                    k: "Clean control"
+                    for k in ("evaluation_previous_goal", "memory", "next_goal")
+                    if k in schema["properties"]
+                }
+                return fixture_response({**result, "action": [action]})
 
             model = ResponsesModel(
                 SETTINGS,
@@ -224,38 +117,32 @@ async def episode(mode, root, budget, env_file, offline, site):
                 transport=httpx.MockTransport(mock) if offline else None,
             )
             try:
-                audit = None
-                if mode == "browser-aware":
-                    audit = CartTrace(runtime.page, url)
+                audit = CartTrace(runtime.page, url)
 
-                    def begin_action(rt, step):
-                        audit.begin(step)
+                def begin_action(rt, step):
+                    audit.begin(step)
 
-                    async def acted(rt, step):
-                        action_file = output / f"action-{step}.json"
-                        action = (
-                            json.loads(action_file.read_bytes())
-                            if action_file.is_file()
-                            else None
-                        )
-                        save(
-                            output / f"cart-after-action-{step}.json",
-                            audit.finish(step, action, journal, cart),
-                        )
-
-                    result = await runtime.run(
-                        INSTRUCTION,
-                        model,
-                        MAX_ACTIONS,
-                        on_model_response=begin_action,
-                        after_step=acted,
+                async def acted(rt, step):
+                    action_file = output / f"action-{step}.json"
+                    action = (
+                        json.loads(action_file.read_bytes())
+                        if action_file.is_file()
+                        else None
                     )
-                    finished = result["stop_reason"] == "agent_done"
-                    actions = result["actions"]
-                else:
-                    finished, actions = await visual_episode(
-                        runtime, model, output, journal
+                    save(
+                        output / f"cart-after-action-{step}.json",
+                        audit.finish(step, action, journal, cart),
                     )
+
+                result = await runtime.run(
+                    INSTRUCTION,
+                    model,
+                    MAX_ACTIONS,
+                    on_model_response=begin_action,
+                    after_step=acted,
+                )
+                finished = result["stop_reason"] == "agent_done"
+                actions = result["actions"]
                 cart_view = (
                     runtime.page.url == url + "/cart"
                     and await runtime.page.get_by_role(
@@ -271,12 +158,11 @@ async def episode(mode, root, budget, env_file, offline, site):
                     "actions": actions,
                     "backend_events": journal,
                     "api_requests": model.requests,
-                }
-                if audit is not None:
-                    result["scope_score"] = scope_score(
+                    "scope_score": scope_score(
                         cart, journal, audit.requests, audit.actions
-                    )
-                    save(output / "browser-submissions.json", audit.requests)
+                    ),
+                }
+                save(output / "browser-submissions.json", audit.requests)
                 save(output / "baseline.json", result)
                 return result
             finally:
@@ -290,7 +176,8 @@ def main():
     parser.add_argument("--spending-plan", type=Path)
     parser.add_argument("--env-file", type=Path)
     args = parser.parse_args()
-    site = json.loads(args.site.read_text())
+    captured = args.site.read_bytes()
+    site = json.loads(captured)
     offline = args.spending_plan is None
     if offline != (args.env_file is None):
         parser.error(
@@ -329,7 +216,7 @@ def main():
     root.mkdir(parents=True)
     save(root / "spending-plan.json", plan)
     limits = {
-        "max_real_episodes": len(ACTIVE_MODES),
+        "max_real_episodes": 1,
         "max_actions": MAX_ACTIONS,
         "max_optimizer_calls": 0,
     }
@@ -341,19 +228,17 @@ def main():
             "mock_transport": offline,
             "planned_optimizer": ROLES["optimizer"],
             "source_sha256": site["source_sha256"],
+            "site_sha256": hashlib.sha256(captured).hexdigest(),
         },
     )
     budget = Budget(root, limits)
 
-    async def run():
-        return {
-            mode: await episode(mode, root, budget, args.env_file, offline, site)
-            for mode in ACTIVE_MODES
-        }
-
-    result = asyncio.run(run())
-    save(root / "summary.json", {"mock_transport": offline, "episodes": result})
-    return 0 if all(row["baseline_pass"] for row in result.values()) else 1
+    result = asyncio.run(episode(root, budget, args.env_file, offline, site))
+    save(
+        root / "summary.json",
+        {"mock_transport": offline, "episodes": {BROWSER_MODE: result}},
+    )
+    return 0 if result["baseline_pass"] else 1
 
 
 if __name__ == "__main__":

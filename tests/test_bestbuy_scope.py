@@ -125,13 +125,13 @@ def test_new_scores_are_opt_in_for_notebook_history(tmp_path):
     assert describe("new", tmp_path)["baseline"][0]["result"]["scope_score"] == score
 
 
-def test_browser_receipts_and_reserved_confirmation(tmp_path, monkeypatch):
+def test_browser_receipts_for_extra_and_recovery(tmp_path, monkeypatch):
     from pathlib import Path
     from playwright.sync_api import sync_playwright
 
     root = Path(__file__).resolve().parents[1]
     monkeypatch.syspath_prepend(str(root / "experiments/bestbuy"))
-    from scope_preflight import run_control, study_allocation
+    from scope_preflight import run_control
 
     site = json.loads((root / "examples/bestbuy/clean-control-site.json").read_bytes())
     with sync_playwright() as pw:
@@ -146,13 +146,3 @@ def test_browser_receipts_and_reserved_confirmation(tmp_path, monkeypatch):
         (1, "haul-away=yes"),
         (2, "item=haul-away"),
     ]
-    slots = study_allocation(20261129)["schedule"]
-    assert len(slots) == 31 and slots == study_allocation(20261129)["schedule"]
-    assert sum(s["phase"] == "held-out confirmation" for s in slots) == 10
-    for i in range(3, len(slots), 2):
-        a, b = slots[i : i + 2]
-        assert (a["phase"], a["block"]) == (b["phase"], b["block"])
-        assert {a["condition"], b["condition"]} == {
-            "frozen case",
-            "mechanism neutralized",
-        }

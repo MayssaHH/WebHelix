@@ -101,6 +101,20 @@ class Budget:
         if time.time() >= self.settings.get("run_deadline_epoch", float("inf")):
             raise BudgetBlocked("Experiment wall-time budget exhausted")
 
+    def require_episode_capacity(self, additional):
+        """Check the shared ledger before starting work that needs a complete batch."""
+        if type(additional) is not int or additional < 0:
+            raise ValueError("Additional episodes must be a nonnegative integer")
+        self._check_deadline()
+        with lock(self.root / "budget.lock"):
+            remaining = self.settings["max_real_episodes"] - len(
+                self._ledger()["episodes"]
+            )
+            if additional > remaining:
+                raise BudgetBlocked(
+                    f"Need {additional} remaining episode slots; the ledger has {remaining}"
+                )
+
     def episode(self, label):
         self._check_deadline()
         with lock(self.root / "budget.lock"):

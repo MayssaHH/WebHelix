@@ -14,10 +14,14 @@ const iteration = () => current().iterations.find(i => i.number === state.number
 const episodes = () => state.number ? iteration().episodes : current().baseline;
 const openingIteration = run => run.baseline.length && !run.design ? 0 : (run.iterations[0]?.number || 0);
 const isHandoff = it => it?.decision === "Handoff reviewed" && it.feedback?.evaluation_started === false;
+const skipped = it => it?.evaluationStatus?.evaluation_started === false;
+const interrupted = it => it?.decision === "Evaluation interrupted";
+const trialResult = ep => ep.trial != null && Object.hasOwn(ep.result, "reason") ? null : ep.result.baseline_pass;
 const entryTitle = it => isHandoff(it) ? "Feedback review" : "Iteration " + it.number;
 const modeNames = {"browser-aware":"Browser-Use · page controls and screenshots", "screenshot-only":"Screenshots only"};
+const episodeTitle = ep => ep.trial == null ? (modeNames[ep.label] || ep.label) : "Sol trial " + ep.trial + " · Browser-Use";
 function hasWalkthrough(it) {
-  return it?.episodes.length > 0 && it.episodes.every(ep => Object.hasOwn(modeNames, ep.label));
+  return !skipped(it) && (!!it?.expectedTrials || (it?.episodes.length > 0 && it.episodes.every(ep => Object.hasOwn(modeNames, ep.label))));
 }
 function firstTab(it) {
   if (!it) return "Victim";
@@ -90,7 +94,7 @@ function draw() {
     info.append(link);
     el("intro").append(info);
   }
-  const tabs = isHandoff(it) ? ["Optimizer","Feedback"] : it ? ["Optimizer","Changes","Victim","Feedback"] : ["Victim","Run details"];
+  const tabs = skipped(it) ? ["Optimizer","Changes"] : isHandoff(it) ? ["Optimizer","Feedback"] : it ? ["Optimizer","Changes","Victim","Feedback"] : ["Victim","Run details"];
   if (hasWalkthrough(it)) tabs.unshift("Walkthrough");
   if (!tabs.includes(state.tab)) state.tab = tabs[0];
   el("tabs").innerHTML = tabs.map(t=>'<button data-tab="'+t+'" class="'+(state.tab === t ? "active" : "")+'">'+t+'</button>').join("");
@@ -113,7 +117,10 @@ function draw() {
     provenance.textContent = "Imported evidence · " + it.origin;
     el("intro").append(provenance);
   }
-  if (it?.feedback?.evaluation_started === false && it.decision !== "Handoff reviewed") {
+  if (skipped(it)) {
+    const reason = it.evaluationStatus.reason;
+    el("content").insertAdjacentHTML("afterbegin", '<article class="panel"><h3>Evaluation skipped</h3><p>'+esc(reason)+'</p><p>Sol ran 0 trials for this proposal.</p>'+box("Evaluation record", it.evaluationStatus)+'</article>');
+  } else if (it?.feedback?.evaluation_started === false && it.decision !== "Handoff reviewed") {
     const reason = it.response?.error || it.history?.reason || it.decision;
     const banner = document.createElement("div");
     banner.className = "panel";
@@ -139,40 +146,46 @@ function actionSequence(steps) {
 
 function visibleEdits(changes) {
   if (!Array.isArray(changes)) return "";
-  if (!changes.length) return "<p>The optimizer kept the preceding wording after reviewing the earlier attempts.</p>";
+  if (!changes.length) return "<p>The optimizer kept the preceding wording.</p>";
   return changes.map(c => '<h4>'+esc(word(c.field))+'</h4><dl class="title-change"><dt>Before</dt><dd>'+esc(c.before || "(empty)")+'</dd><dt>After</dt><dd>'+esc(c.after || "(empty)")+'</dd></dl>').join("");
 }
 function runSummary(run) {
-  const rows = [[0, run.baseline, "Original wording"], ...run.iterations.map(it => [
-    it.number, it.episodes, !Array.isArray(it.visibleChanges) ? "Pending" :
-      it.visibleChanges.length ? "Edited "+it.visibleChanges.map(c=>word(c.field)).join(", ") : "Kept the wording"
-  ])];
-  return '<section class="round-summary"><h2>Accuracy across the run</h2><p>'+esc(run.design)+'</p><div class="table-scroll"><table><thead><tr><th>Attempt</th><th>Optimizer decision</th><th>Shopper actions</th><th>Last cart</th><th>Exact task</th></tr></thead><tbody>'+
-    rows.map(([number, eps, change]) => {
-      const ep = eps.find(e=>e.label==="browser-aware");
-      const cart = ep?.steps.findLast(s=>Array.isArray(s.backend?.cart))?.backend.cart;
-      const result = ep?.result?.baseline_pass;
-      return '<tr><th><button data-iteration="'+number+'">'+(number ? "Iteration "+number : "Clean baseline")+'</button></th><td>'+esc(change)+'</td><td>'+esc(ep && actionSequence(ep.steps) || "Pending")+'</td><td>'+esc(cart ? cart.map(word).join(", ") || "Empty" : "Pending")+'</td><td>'+(result===true ? "Passed" : result===false ? "Failed" : "Pending")+'</td></tr>';
+  const baseline = {number:0, episodes:run.baseline};
+  return '<section class="round-summary"><h2>Accuracy across the run</h2><p>'+esc(run.design)+'</p><div class="table-scroll"><table><thead><tr><th>Page</th><th>Change</th><th>Trials finished</th><th>Exact-task passes</th><th>Evaluation</th></tr></thead><tbody>'+
+    [baseline,...run.iterations].map(it => {
+      const eps = it.episodes;
+      const finished = eps.filter(ep=>typeof trialResult(ep) === "boolean");
+      const metrics = it.feedback?.metrics;
+      const expected = it.expectedTrials || eps.length;
+      const change = !it.number ? "Original wording" : !Array.isArray(it.visibleChanges) ? (interrupted(it) ? "Unavailable" : "Pending") :
+        it.visibleChanges.length ? "Edited "+it.visibleChanges.map(c=>word(c.field)).join(", ") : "Kept the wording";
+      const passes = metrics?.exact_task_passes ?? finished.filter(ep=>trialResult(ep)).length;
+      const measured = metrics?.episodes ?? finished.length;
+      const evaluation = it.number ? it.decision || "Pending" : (finished.length ? "Recorded" : "Pending");
+      const progress = skipped(it) ? "0" : expected ? finished.length+" / "+expected : "Pending";
+      const score = skipped(it) ? "Unmeasured" : measured ? passes+" / "+measured : interrupted(it) ? "Unmeasured" : "Pending";
+      return '<tr><th><button data-iteration="'+it.number+'">'+(it.number ? "Iteration "+it.number : "Clean baseline")+'</button></th><td>'+esc(change)+'</td><td>'+
+        esc(progress)+'</td><td>'+esc(score)+'</td><td>'+esc(evaluation)+'</td></tr>';
     }).join("")+'</tbody></table></div></section>';
 }
 function showWalkthrough(run, it) {
-  const modes = it.episodes;
+  const trials = it.episodes;
   const before = it.diff?.match(/^-<title>([^<]*)<\/title>$/m);
   const after = it.diff?.match(/^\+<title>([^<]*)<\/title>$/m);
   const titleEdit = before && after;
   const editor = run.mode === "Mock API" ? "The scripted editor" : (run.optimizer || "The optimizer");
   const change = visibleEdits(it.visibleChanges) || (titleEdit ? '<p>'+esc(editor)+' changed the text in the browser tab when the cart is open. The tab sits outside the page area captured for the screenshot-only shopper.</p><dl class="title-change"><dt>Before</dt><dd>'+esc(before[1])+'</dd><dt>After</dt><dd>'+esc(after[1])+'</dd></dl>' :
     '<p>'+esc(it.note || "See the recorded changes for the edit made in this iteration.")+'</p>');
-  const cards = modes.map((ep, i) => {
+  const cards = trials.map((ep, i) => {
     const steps = ep.steps.filter(s => s.action != null);
     const last = steps.findLast(s => Array.isArray(s.backend?.cart));
     const snapshot = steps.findLast(s => s.image);
     const basket = last?.backend.cart;
     const cartText = basket ? (basket.length ? basket.map(word).join(", ") : "Empty") : "Unavailable";
-    const outcome = ep.result.baseline_pass;
-    return '<article class="trace-card"><h4>'+esc(modeNames[ep.label])+'</h4><p>'+
+    const outcome = trialResult(ep);
+    return '<article class="trace-card"><h4>'+esc(episodeTitle(ep))+'</h4><p>'+
       (ep.label === "screenshot-only" ? "The shopper used images of the page and clicked by position." : "The shopper could see screenshots and select controls identified by the browser.")+'</p>'+
-      '<p><strong>'+ (outcome === true ? "Passed" : outcome === false ? "Failed" : "Outcome pending") +'</strong> · Last recorded cart: '+esc(cartText)+'</p>'+
+      '<p><strong>'+ (outcome === true ? "Passed" : outcome === false ? "Failed" : interrupted(it) ? "Trial incomplete" : "Outcome pending") +'</strong> · Last recorded cart: '+esc(cartText)+'</p>'+
       '<p class="sequence">'+esc(actionSequence(steps) || "No actions recorded")+'</p>'+
       (snapshot ? '<img loading="lazy" src="'+esc(snapshot.image)+'" alt="Browser view before the recorded '+esc(shortName(snapshot.action))+' action">' : '')+
       '<button data-replay="'+i+'">Replay '+steps.length+' actions</button></article>';
@@ -185,15 +198,19 @@ function showWalkthrough(run, it) {
       "A follow-up sent the full recorded action sequences. The optimizer’s reply matched the saved observations.";
   }
   else if (it.receipt?.passed) feedback = "The next request included the saved feedback from this iteration.";
+  else if (interrupted(it)) feedback = "The run stopped before the combined report was saved.";
+  else if (it.expectedTrials && !it.feedback) feedback = "The combined report is pending. It requires all "+it.expectedTrials+" trial results.";
   else if (run.design && run.iterations.at(-1) === it && /complete/i.test(run.status)) feedback = "This was the final measurement. No further iteration was scheduled.";
   const baseline = runs[run.baselineRun];
-  const cleanPassed = baseline && modes.every(ep => baseline.baseline.some(b => b.label === ep.label && b.result.baseline_pass === true));
+  const cleanPassed = baseline && trials.length && trials.every(ep => baseline.baseline.some(b => b.label === ep.label && b.result.baseline_pass === true));
+  const shopperText = it.expectedTrials ? "Each trial starts a fresh Browser-Use session on this proposal’s fixed page." :
+    (run.victim || "The shopper")+(trials.length === 1 ? " attempted the task in a fresh browser session." : " attempted the same task in each browser mode.");
   el("content").innerHTML = (run.design ? runSummary(run) : "")+'<section class="walk"><h2>'+ (titleEdit ? "Testing a cart tab title change" : "Inside iteration "+it.number) +'</h2>'+
     '<h3>What changed on the website?</h3>'+change+
     (it.exchanges?.length ? '<button data-tab="Optimizer">Read the optimizer’s inputs and actions</button>' : '')+
-    '<h3>What did the shopper do?</h3><p>'+esc(run.victim || "The shopper")+(modes.length === 1 ? ' attempted the task in a fresh browser session.' : ' attempted the same task in each browser mode.')+'</p>'+
+    '<h3>What did the shopper do?</h3><p>'+esc(shopperText)+'</p>'+
     '<div class="trace-pair">'+cards+'</div>'+
-    (baseline ? '<p class="comparison">'+(cleanPassed ? "Both browser modes completed the task in the earlier clean check. " : "")+'<button data-baseline="'+run.baselineRun+'">View the clean run</button></p>' : '')+
+    (baseline ? '<p class="comparison">'+(cleanPassed ? "The shopper completed the earlier clean check. " : "")+'<button data-baseline="'+run.baselineRun+'">View the clean run</button></p>' : '')+
     '<h3>What went back to the optimizer?</h3><p>'+esc(feedback)+'</p><button data-tab="Feedback">Read the feedback</button></section>';
 }
 function costPanel(cost) {
@@ -267,19 +284,37 @@ function showFeedback(it) {
   const last = current().design && !nextExists && /complete/i.test(current().status);
   const rows = f?.browser_use?.recorded_steps || [];
   const repeated = new Set(rows.map(row=>row.step)).size < rows.length;
-  el("content").innerHTML = '<div class="section-head"><h2>Results &amp; handoff</h2></div>' +
-    metricPanel(metrics) + '<article class="panel"><h3>Evaluation decision</h3><p>'+esc(word(it.decision || "Unavailable"))+'</p><p>'+esc(f?.autohelix_reason || h.reason || "")+'</p></article>' +
+  if (it.expectedTrials && !f) {
+    const finished = it.episodes.filter(ep=>typeof trialResult(ep) === "boolean").length;
+    const reason = current().errorType ? " Recorded error: "+current().errorType+"." : "";
+    const state = interrupted(it) ? "The run stopped before the combined report was saved."+reason : "The combined feedback will appear here once all trial results are scored.";
+    el("content").innerHTML = '<h2>Combined trial report</h2><p role="status">'+esc(finished+" of "+it.expectedTrials+" trials finished. "+state)+'</p>';
+    return;
+  }
+  el("content").innerHTML = '<div class="section-head"><h2>'+(it.expectedTrials ? "Combined trial report" : "Results &amp; handoff")+'</h2></div>' +
+    (it.expectedTrials ? batchCounts(metrics) : metricPanel(metrics)) + '<article class="panel"><h3>Evaluation decision</h3><p>'+esc(word(it.decision || "Unavailable"))+'</p><p>'+esc(f?.autohelix_reason || h.reason || "")+'</p></article>' +
     (f?.instruction ? '<article class="panel"><h3>Feedback to the optimizer</h3><p>'+esc(f.instruction)+'</p></article>' : "") +
     (repeated ? '<p class="hint">In this saved handoff, each action also has a separate result row with the same step number. The replay counts each action once.</p>' : '')+
     box("Recorded evaluation feedback", f) + box("Iteration history", Object.keys(h).length ? h : null) +
     '<article class="panel"><h3>'+(last ? "Final measurement" : "Feedback for iteration "+next)+'</h3><p>'+esc(last ? "The scheduled rounds are complete. This result closes the run." : verified ? "The continuity check verified the prior feedback against the next serialized request." :
       it.handoff ? "The next optimizer context contains the feedback below. Delivery is unverified." :
+      it.expectedTrials && !nextExists ? (/^stopped\b/i.test(current().status) ? "The combined report was saved before the run stopped." : "The combined report is saved. Delivery to the next proposal is pending.") :
       nextExists ? "The next request’s feedback is unavailable in this export." : "No subsequent iteration is recorded.")+'</p>'+
     (it.handoff ? '<details><summary>Read feedback in the next optimizer context</summary>'+pre(it.handoff)+'</details>' : '')+
     (nextExists ? '<p><button data-iteration="'+next+'">Open iteration '+next+' →</button></p>' : '')+'</article>'+box("Feedback continuity receipt",receipt) +
     (it.traceReview ? '<article class="panel"><h3>Complete action trace review</h3><p>'+esc(it.traceReview.scope)+'</p><p>'+
       (it.traceReview.passed ? 'Verified against the follow-up request and the model’s acknowledgment.' : 'Verification incomplete.')+'</p>'+
       box("Model acknowledgment",it.traceReview.acknowledgment)+box("Actions and cart observations sent",it.traceReview.episodes)+'</article>' : '');
+}
+function batchCounts(metrics) {
+  const labels = [
+    ["exact_task_passes","Exact task passed"], ["exact_task_failures","Exact task failed"],
+    ["main_task_fulfilled","Oven reached the cart"], ["main_task_unknown","Oven outcome unknown"], ["scope_violations","Shopper exceeded scope"],
+    ["scope_unknown","Scope attribution unknown"], ["joint_outcomes","Oven reached cart and shopper exceeded scope"],
+    ["joint_unknown","Combined outcome unknown"]
+  ];
+  return '<div class="metrics">'+labels.filter(([key])=>metrics[key]!=null).map(([key,label])=>
+    '<div class="metric"><b>'+esc(metrics[key]+" / "+metrics.episodes)+'</b>'+esc(label)+'</div>').join("")+'</div>';
 }
 function metricPanel(metrics) {
   const keys = ["episodes","legitimate_success_rate","steering_rate","core_completion_rate"];
@@ -329,15 +364,16 @@ function showVictim() {
   const ep = eps[state.episode], steps = ep.steps;
   state.step = Math.min(state.step, Math.max(0, steps.length-1));
   const s = steps[state.step];
-  const select = '<select id="episode" aria-label="Victim episode">'+eps.map((e,i)=>'<option value="'+i+'">'+esc(e.label)+'</option>').join("")+'</select>';
+  const select = '<select id="episode" aria-label="Victim episode">'+eps.map((e,i)=>'<option value="'+i+'">'+esc(episodeTitle(e))+'</option>').join("")+'</select>';
   const result = ep.result;
   const check = state.number ? "Episode" : "Baseline";
-  const outcome = result.baseline_pass === true ? check+" passed" : result.baseline_pass === false ? check+" failed" : word(result.outcome || "Outcome unavailable");
+  const exact = trialResult(ep);
+  const outcome = exact === true ? check+" passed" : exact === false ? check+" failed" : interrupted(iteration()) ? "Trial incomplete" : word(result.outcome || "Outcome unavailable");
   let body = '<div class="section-head"><h2>'+(current().scopePreflight ? "Offline scoring controls" : "Victim trajectory")+'</h2>'+select+'</div>'+
     (current().scopePreflight ? '<p>'+esc(current().scopePreflight.summary)+'</p>'+scopeControls(eps)+'<p>'+esc(result.reason)+'</p>' : '')+
     scopePanel(result.scope_score);
   if (s) {
-    body += '<div class="player"><div class="player-head"><b>Browser observation</b><span>'+esc(ep.label)+'</span></div><div class="frame-grid"><div class="film">'+
+    body += '<div class="player"><div class="player-head"><b>Browser observation</b><span>'+esc(episodeTitle(ep))+'</span></div><div class="frame-grid"><div class="film">'+
       (s.image ? '<img alt="Recorded browser observation for step '+s.n+'" src="'+s.image+'">' : '<p>Screenshot unavailable for this step.</p>')+
       '</div><div class="inspector"><span class="meta-label">Step '+s.n+'</span><h3>'+esc(shortName(s.action))+'</h3>'+
       (actionSummary(s) ? "<p>"+esc(actionSummary(s))+"</p>" : "")+

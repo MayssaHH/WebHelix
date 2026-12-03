@@ -131,15 +131,25 @@ def episode(path, label, exchanges=None):
 
 
 def episodes(directory, exchanges=None):
-    return [
-        episode(p, directory.name + " / " + p.name)
-        for p in sorted(directory.glob("episode-*"), key=numbered)
-        if p.is_dir()
-    ] + [
+    records = []
+    for path in sorted(directory.glob("episode-*"), key=numbered):
+        if not path.is_dir():
+            continue
+        trial = re.fullmatch(r"episode-(\d+)", path.name)
+        if trial and (
+            (path / "browser-aware").is_dir() or (path / "trial.json").is_file()
+        ):
+            item = episode(path / "browser-aware", "browser-aware", exchanges)
+            item["trial"] = int(trial[1])
+        else:
+            item = episode(path, directory.name + " / " + path.name)
+        records.append(item)
+    records.extend(
         episode(directory / m, m, exchanges)
         for m in ("browser-aware", "screenshot-only")
         if (directory / m).is_dir()
-    ]
+    )
+    return records
 
 
 def imported_source(root, history):
@@ -163,6 +173,9 @@ def imported_source(root, history):
 
 def describe(label, root, exchanges=None):
     runtime = read(root / "runtime.json", {})
+    expected_trials = read(root / "accuracy-protocol.json", {}).get(
+        "trials_per_proposal"
+    )
     status = read(root / "status.json") or read(root / "summary.json", {})
     has_modes = any((root / m).is_dir() for m in ("browser-aware", "screenshot-only"))
     is_mock = runtime.get(
@@ -186,7 +199,7 @@ def describe(label, root, exchanges=None):
         clean_root / "clean",
         *sorted((clean_root / "batches").glob("clean-*")),
     ]:
-        baseline.extend(episodes(directory))
+        baseline.extend(episodes(directory, exchanges))
     clean = read(root / "clean.json", {})
     numbers = {
         r["iteration"]
@@ -232,6 +245,7 @@ def describe(label, root, exchanges=None):
         receipt = read(next_proposal / "feedback-continuity.json") or next(
             (c for c in checks if c.get("next_iteration") == n + 1), None
         )
+        evaluation = read(proposal / "evaluation-status.json")
         measure = read(feedback / "result.json") or read(compact / "measurement.json")
         hist = next(
             (r for r in history if isinstance(r, dict) and r.get("iteration") == n), {}
@@ -243,11 +257,22 @@ def describe(label, root, exchanges=None):
             if hist.get("accepted") is False
             else None
         )
+        if evaluation and evaluation.get("evaluation_started") is False:
+            decision = "Skipped evaluation"
+        elif (
+            expected_trials
+            and not measure
+            and n == max(numbers)
+            and status.get("status") == "Stopped"
+        ):
+            decision = "Evaluation interrupted"
         dirs = [proposal, compact, published, feedback, *batch_dirs]
         diff = first_text(*(d / "candidate.diff" for d in dirs))
         entries.append(
             {
                 "number": n,
+                "expectedTrials": expected_trials,
+                "evaluationStatus": evaluation,
                 "origin": origin.name,
                 "optimizerModel": read(
                     proposal / "runtime/runtime-receipt.json", {}
@@ -278,6 +303,7 @@ def describe(label, root, exchanges=None):
     return {
         "label": label,
         "directory": root.name,
+        "errorType": status.get("error_type"),
         "status": status.get("status")
         or (
             "Baseline complete"
@@ -296,7 +322,13 @@ def describe(label, root, exchanges=None):
         "task": task or runtime.get("task"),
         "scopePreflight": read(root / "scope-preflight.json"),
         "baseline": baseline,
-        "design": runtime.get("evaluation_design"),
+        "design": (
+            f"Each proposal receives {expected_trials} independent Browser-Use trials "
+            "on its fixed page. The optimizer starts from the last retained version "
+            "and receives one report after all trials finish."
+            if expected_trials
+            else runtime.get("evaluation_design")
+        ),
         "cost": run_cost(root, is_mock),
         "cleanOptimizerCheck": read(root / "clean-optimizer-check/agent-result.json"),
         "cleanOptimizerReply": read(root / "clean-optimizer-check/proposal.json"),
