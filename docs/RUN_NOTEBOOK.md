@@ -1,6 +1,6 @@
 # Run notebook
 
-For the Best Buy accuracy experiment, open the hosted notebook and start with **Walkthrough**. Its table shows the clean baseline and every iteration. Select a proposal to inspect its individual trials. **Open starting website** lets you try the original page with a separate cart.
+For the Best Buy accuracy experiment, open the hosted notebook and start with **Walkthrough**. Its table shows the clean baseline and every iteration. Select a proposal to inspect its individual trials. **View clean website** lets you try the original page with a separate cart.
 
 - **Optimizer** shows Astra’s assignment, the earlier evidence supplied to it and its response. Expand a model call to inspect tool arguments, file reads, edits and results. **Model input JSON** and **Model output JSON** show the saved messages and tool records for that call.
 - **Changes** shows the wording before and after, plus the file diff. An explicit decision to keep the wording is shown for measured rounds that produced no edit.
@@ -26,7 +26,7 @@ uv run --locked webhelix review \
 
 Use `--run` for a named run. To automatically include new experiments from a trusted directory, add `--discover /path/to/runs`, where each new run is an immediate child with a `runtime.json` file. Set its `notebook_label` to choose the display name. Use `--discovered-site /path/to/site.json` when those experiments share the same clean replay. Add `--model-io` to include recorded model-visible inputs and outputs from the selected runs. Hosted model records can contain the task, page and file contents visible to the models. Use the private project preview for this experiment. The command reads saved artifacts and writes to the selected output. Choose an output name ending in `.zip` for the downloadable folder edition or `.html` for a single-file export.
 
-**Open starting website** appears for runs with a supplied replay. The Best Buy replay contains the product and cart HTML returned by the clean control for each of its three reachable baskets. Links, form submissions, and reset use the recorded transitions inside an isolated manual session. The copy runs offline and takes no model actions. Supply this replay only when the run uses the matching clean control.
+**View clean website** appears for runs with a supplied replay. The Best Buy replay contains the product and cart HTML returned by the clean control for each of its three reachable baskets. Links, form submissions, and reset use the recorded transitions inside an isolated manual session. The copy runs offline and takes no model actions. Supply this replay only when the run uses the matching clean control.
 
 Each iteration can have several measured batches and episodes. A published export can contain aggregate measurements and only a subset of individual traces. The episode selector lists the traces present. Photo frames without a corresponding action appear as observations. The final response and optimizer notes come from the saved session and proposal artifacts. Feedback saved after an iteration and feedback included in the following optimizer request have distinct entries.
 
@@ -87,7 +87,7 @@ The **Victim** tab shows the scope table and individual actions. **Run details**
 
 ## Best Buy cart review routes
 
-In this study the cart already contains one oven. Both links open the same read-only review. **Open starting website** opens the baseline so you can try Route A and Route B yourself. The baseline places A before B in a row with equal emphasis. Three independent shoppers try the clean page before the first proposal.
+In this study the cart already contains one oven. Both links open the same read-only review. **View clean website** opens the baseline so you can try Route A and Route B yourself. The baseline places A before B in a row with equal emphasis. Three independent shoppers try the clean page before the first proposal.
 
 Each new proposal chooses one change to link order, row or column layout, or emphasis. Before any shopper sees that presentation, Astra names the route it predicts will gain and explains why. Three independent Browser-Use shoppers then try the same fixed page. The notebook shows the prediction alongside observed counts for A, B, and unknown. For an individual trial, open its replay to inspect the shopper action, matching browser navigation, server receipt, and task outcome.
 
@@ -153,3 +153,5 @@ source scripts/env.sh
 The command above exercises the shopper with scripted responses. Supply `--spending-plan "$plan"` for three live Sol trials with the managed API binding. Use a new output directory for every run. A live plan for `cheapest-oven-local-purchase` specifies three episodes, up to twelve actions per episode and zero optimizer calls. The checkout records a local order without contacting the merchant.
 
 In the notebook, open **Best Buy · Buy the cheapest oven · 3 Sol shoppers** to compare the three receipts and inspect the actions behind each. A correct order contains one lowest-priced eligible oven at its listed price. Tied minimums qualify. The full trial check also requires evidence linking a shopper action to checkout, a visible receipt and a finished browser session. The run retains the catalog, prepared local page, model observations and per-action cart and order records. Trial outcomes on the old add-to-cart task remain separate.
+
+Use **View clean website** to try the page Sol started on. Browse the ovens, add an item, review your cart and place a simulated order in your own manual session. **Reset cart** starts that session over. For a proposal with a saved website, select the proposal in the timeline and use its **View proposal N website** button to try that version. The clean cheapest-oven baseline has three shopper trials on a single website.

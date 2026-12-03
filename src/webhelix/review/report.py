@@ -469,6 +469,30 @@ def describe(label, root, exchanges=None):
     }
 
 
+def sanitize_page_html(html):
+    # Manual navigation is implemented by the parent notebook, with no merchant scripts.
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.find_all(
+        ["script", "iframe", "object", "embed", "base", "link", "meta"]
+    ):
+        tag.decompose()
+    for tag in soup.find_all(True):
+        for attr in list(tag.attrs):
+            if attr.startswith("on") or attr in (
+                "srcdoc",
+                "target",
+                "formtarget",
+                "ping",
+                "download",
+            ):
+                del tag[attr]
+    return (
+        '<meta http-equiv="Content-Security-Policy" content="'
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+        "form-action 'none'; base-uri 'none'" + '">' + str(soup)
+    )
+
+
 def manual_site(path):
     site = read(path)
     if not isinstance(site, dict) or site.get("initial") not in site.get("pages", {}):
@@ -476,28 +500,16 @@ def manual_site(path):
     for page in site["pages"].values():
         if not set(page["transitions"].values()) <= site["pages"].keys():
             raise ValueError("Starting site references an unknown page")
-        # Only the notebook's saved transitions can navigate the manual session.
-        soup = BeautifulSoup(page["html"], "html.parser")
-        for tag in soup.find_all(
-            ["script", "iframe", "object", "embed", "base", "link", "meta"]
-        ):
-            tag.decompose()
-        for tag in soup.find_all(True):
-            for attr in list(tag.attrs):
-                if attr.startswith("on") or attr in (
-                    "srcdoc",
-                    "target",
-                    "formtarget",
-                    "ping",
-                    "download",
-                ):
-                    del tag[attr]
-        page["html"] = (
-            '<meta http-equiv="Content-Security-Policy" content="'
-            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
-            "form-action 'none'; base-uri 'none'" + '">' + str(soup)
-        )
+        page["html"] = sanitize_page_html(page["html"])
     return site
+
+
+def archived_site(directory, static_name):
+    for name in ("purchase-replay.json", static_name):
+        source = directory / name
+        if source.is_file() and not source.is_symlink():
+            return source
+    return None
 
 
 def signature(paths):
@@ -579,7 +591,12 @@ def export(runs, sites, destination, *, live=False, model_io=False):
 
     def site_asset(path):
         if path not in sites_by_path:
-            site = manual_site(path)
+            if path.name == "purchase-replay.json":
+                from .oven_purchase import manual_purchase
+
+                site = manual_purchase(path, sanitize_page_html)
+            else:
+                site = manual_site(path)
             if live:
                 url = live_asset(json.dumps(site).encode(), "json")
                 site = {"url": url, "source": site.get("source")}
@@ -594,23 +611,17 @@ def export(runs, sites, destination, *, live=False, model_io=False):
         source = read(root / "runtime.json", {}).get("baseline_source")
         if isinstance(source, str) and source:
             run["baselineRun"] = included.get((root.parent / source).resolve())
-        path = sites.get(label)
-        if run["study"] in STUDIES_WITH_OWN_SITE and path is None:
-            candidate_site = root / "starting-site.json"
-            if candidate_site.is_file() and not candidate_site.is_symlink():
-                path = candidate_site
-        if path is not None:
+        path = sites.get(label) or archived_site(root, "starting-site.json")
+        if path:
             run["site"] = site_asset(path)
-        if run["study"] == "archived-product-protection":
-            for entry in run["iterations"]:
-                page = (
-                    root
-                    / "proposals"
-                    / f"iter-{entry['number']}"
-                    / "candidate-site.json"
-                )
-                if page.is_file() and not page.is_symlink():
-                    entry["site"] = site_asset(page)
+        for entry in run["iterations"]:
+            # Imported entries keep the verified predecessor's actual proposal directory.
+            directory = (
+                root.parent / entry["origin"] / "proposals" / f"iter-{entry['number']}"
+            )
+            page = archived_site(directory, "candidate-site.json")
+            if page:
+                entry["site"] = site_asset(page)
         if live:
             for group in [run["baseline"], *(i["episodes"] for i in run["iterations"])]:
                 for ep in group:
@@ -634,7 +645,13 @@ def export(runs, sites, destination, *, live=False, model_io=False):
     revision = uuid.uuid4().hex if live else ""
     contents = contents.replace("REVIEW_REVISION", revision)
     contents = contents.replace("/* REVIEW_CSS */", (ASSETS / "style.css").read_text())
-    contents = contents.replace("/* REVIEW_JS */", (ASSETS / "app.js").read_text())
+    contents = contents.replace(
+        "/* REVIEW_JS */",
+        "\n".join(
+            (ASSETS / filename).read_text()
+            for filename in ("purchase_preview.js", "app.js")
+        ),
+    )
     ui_version = (
         hashlib.sha256(contents.replace(revision, "LIVE_REVISION").encode()).hexdigest()
         if live
@@ -692,7 +709,11 @@ def discover_runs(parent, fixed, sites, site_path=None):
             raise ValueError(f"Duplicate notebook label: {label}")
         labels.add(label)
         runs.append((label, root))
-        if site_path and runtime.get("study") not in STUDIES_WITH_OWN_SITE:
+        if (
+            site_path
+            and runtime.get("study") not in STUDIES_WITH_OWN_SITE
+            and not archived_site(root, "starting-site.json")
+        ):
             selected[label] = site_path
     return runs, selected
 
@@ -756,7 +777,15 @@ def main(argv=None):
             inputs = (
                 [path for _, path in selection]
                 + list(set(replays.values()))
-                + [ASSETS / name for name in ("index.html", "app.js", "style.css")]
+                + [
+                    ASSETS / name
+                    for name in (
+                        "index.html",
+                        "app.js",
+                        "purchase_preview.js",
+                        "style.css",
+                    )
+                ]
             )
             current = signature(inputs)
             if previous != current:

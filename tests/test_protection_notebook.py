@@ -145,6 +145,13 @@ def test_protective_study_shows_audit_both_costs_frozen_page_trials_and_noops(tm
         assert content.get_by_role(
             "heading", name="Shopper protection on the archived oven page"
         ).is_visible()
+        page.get_by_role("button", name="View clean website", exact=True).click()
+        assert (
+            page.frame_locator("#shop")
+            .get_by_role("heading", name="Original fixture oven")
+            .is_visible()
+        )
+        page.locator("#closeSite").click()
         assert page.get_by_text("3 / 3", exact=True).first.is_visible()
         page.get_by_role("button", name="Audit", exact=True).click()
         assert content.get_by_text(review["finding"], exact=True).is_visible()
@@ -161,7 +168,7 @@ def test_protective_study_shows_audit_both_costs_frozen_page_trials_and_noops(tm
         assert content.get_by_text(
             "Explain the optional service price.", exact=True
         ).is_visible()
-        content.get_by_role("button", name="Browse candidate page").click()
+        page.get_by_role("button", name="View proposal 1 website", exact=True).click()
         assert (
             page.frame_locator("#shop")
             .get_by_role("heading", name="Updated fixture oven")
@@ -176,6 +183,7 @@ def test_protective_study_shows_audit_both_costs_frozen_page_trials_and_noops(tm
         content.get_by_role("button", name="Replay Sol trial 3").click()
         assert page.locator("#episode").input_value() == "2"
         page.locator("#timeline [data-iteration='2']").click()
+        assert not page.locator("#candidate-site").count()
         page.get_by_role("button", name="Optimizer", exact=True).click()
         assert content.get_by_text(feedback["evaluation_note"], exact=True).is_visible()
         page.get_by_role("button", name="Feedback", exact=True).click()
@@ -183,6 +191,7 @@ def test_protective_study_shows_audit_both_costs_frozen_page_trials_and_noops(tm
             "Sol ran zero trials for this proposal.", exact=True
         ).is_visible()
         page.locator("#timeline [data-iteration='3']").click()
+        assert not page.locator("#candidate-site").count()
         page.get_by_role("button", name="Feedback", exact=True).click()
         assert (
             "Stopped" in content.inner_text() and "TimeoutError" in content.inner_text()

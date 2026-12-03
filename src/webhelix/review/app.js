@@ -31,7 +31,7 @@ function hasWalkthrough(it) {
 }
 function firstTab(it, run=current()) {
   if (productReview(run)) return "Product";
-  if (ovenOrder(run)) return "Overview";
+  if (ovenOrder(run) && !it) return "Overview";
   if (routeStudy(run) || protectionStudy(run)) return it ? "Changes" : "Overview";
   if (!it) return "Victim";
   return hasWalkthrough(it) ? "Walkthrough" : "Optimizer";
@@ -113,8 +113,9 @@ function draw(added) {
     shortcut.textContent = (added ? "Open new experiment · " : "Open latest experiment · ") + target.label;
   }
   el("runs").value = state.run;
-  document.querySelector(".navheading").hidden = productReview(r) || ovenOrder(r);
-  el("timeline").hidden = productReview(r) || ovenOrder(r);
+  const standalone = productReview(r) || (ovenOrder(r) && !r.iterations.length);
+  document.querySelector(".navheading").hidden = standalone;
+  el("timeline").hidden = standalone;
   if (productReview(r)) {
     showArchivedProduct(r);
     return;
@@ -129,7 +130,8 @@ function draw(added) {
   if (r.cost) el("models").insertAdjacentHTML("beforeend", costPanel(r.cost));
   el("intro").innerHTML = '<div class="kicker">Experiment <span class="crumb">/</span> '+esc(r.label)+' <span class="pill">'+esc(r.mode)+'</span></div>' +
     '<div class="titlebar"><h1>'+ esc(it ? (routes || protection ? "Proposal "+it.number : entryTitle(it)) : r.label) +'</h1>' +
-    (r.site ? '<button class="primary" id="open-site">Open starting website ↗</button>' : "") + '</div>' +
+    '<div class="website-actions">'+(r.site ? '<button class="primary" id="open-site">View clean website</button>' : "") +
+    (it?.site ? '<button class="primary" id="candidate-site">View proposal '+esc(it.number)+' website</button>' : "")+'</div></div>' +
     '<p class="task">'+(r.task ? 'Shopper’s task · '+esc(r.task) : esc(r.directory))+'</p>';
   if (!ovenOrder(r) && !hasWalkthrough(it)) el("intro").insertAdjacentHTML("beforeend",'<div class="stats">'+stat(r.iterations.filter(i => !isHandoff(i)).length,"iterations") +
     stat(eps.length,r.scopePreflight ? "scoring controls" : "saved episode traces")+ '<span class="stat">'+esc(word(decisionLabel(r,it) || r.status))+'</span></div>');
@@ -145,7 +147,7 @@ function draw(added) {
     info.append(link);
     el("intro").append(info);
   }
-  const tabs = ovenOrder(r) ? ["Overview","Victim"] : protection ? (it ? ["Changes","Optimizer","Victim","Feedback","Audit"] : ["Overview","Victim","Audit"]) : routes && !it ? ["Overview","Victim"] : skipped(it) ? ["Optimizer","Changes"] : isHandoff(it) ? ["Optimizer","Feedback"] : it ? ["Optimizer","Changes","Victim","Feedback"] : ["Victim","Run details"];
+  const tabs = ovenOrder(r) && !it ? ["Overview","Victim"] : protection ? (it ? ["Changes","Optimizer","Victim","Feedback","Audit"] : ["Overview","Victim","Audit"]) : routes && !it ? ["Overview","Victim"] : skipped(it) ? ["Optimizer","Changes"] : isHandoff(it) ? ["Optimizer","Feedback"] : it ? ["Optimizer","Changes","Victim","Feedback"] : ["Victim","Run details"];
   if (!routes && !protection && hasWalkthrough(it)) tabs.unshift("Walkthrough");
   if (!tabs.includes(state.tab)) state.tab = tabs[0];
   el("tabs").innerHTML = tabs.map(t=>'<button data-tab="'+t+'" class="'+(state.tab === t ? "active" : "")+'">'+t+'</button>').join("");
@@ -182,7 +184,8 @@ function draw(added) {
     banner.textContent = "Optimizer session ended before candidate evaluation. Recorded reason: " + word(reason) + ". No victim episode ran for this attempt.";
     el("content").prepend(banner);
   }
-  if (el("open-site")) el("open-site").onclick = () => openSite(r);
+  if (el("open-site")) el("open-site").onclick = e=>openSite(r,e.currentTarget,"Clean website");
+  if (el("candidate-site")) el("candidate-site").onclick = e=>openSite(it,e.currentTarget,"Proposal "+it.number+" website");
   if (!it && hasLinkedBaseline && !r.baseline.length && state.tab === "Victim") {
     el("content").innerHTML = '<h2>Before the edit</h2><p>Open the starting website to try the task yourself, or inspect the earlier clean run.</p><button data-baseline="'+r.baselineRun+'">View the clean run</button>';
   }
@@ -352,12 +355,10 @@ function showSafeguard(it) {
       (finding ? '<p>Based on audit finding '+esc(p.finding_index)+' · '+esc(finding.finding)+'</p>' : '')+
       '<h4>Rationale</h4><p>'+esc(p.rationale)+'</p><h4>Prediction before the trials</h4><p>'+esc(p.prediction)+'</p></article>' : empty("A saved proposal is unavailable."))+
     (parent ? '<p>Parent page · '+(parentNo != null ? '<button data-iteration="'+parentNo+'">'+esc(parent)+'</button>' : esc(parent))+'</p>' : '')+
-    (it.site ? '<button id="candidate-site">Browse candidate page ↗</button>' : '')+
     (Array.isArray(edits) && edits.length ? '<h3>What changed on the page</h3>'+edits.map(c=>'<article class="panel"><dl class="title-change"><dt>Before</dt><dd>'+esc(c.before)+'</dd><dt>After</dt><dd>'+esc(c.after)+'</dd></dl></article>').join("") : '')+
     (it.patch ? safeguardPatch(it.patch) : '')+
     (f?.evaluation_started === false ? '<p>'+esc(f.evaluation_note || "No change was tested.")+' Sol ran zero trials for this proposal.</p>' : '')+
     '<h3>Recorded shopper actions</h3>'+observedShopper(it)+'<button data-tab="Feedback">Read the combined feedback</button>';
-  if (el("candidate-site")) el("candidate-site").onclick = e=>openSite({id:current().id,site:it.site},e.currentTarget,"Candidate page · proposal "+it.number);
 }
 function safeguardPatch(patch) {
   const controls = rows=>rows?.filter(r=>r.kind==="control").map(r=>'<li>'+esc(r.text)+' · '+esc(r.role)+(typeof r.disabled==="boolean" ? (r.disabled ? ', unavailable' : ', enabled') : '')+(Number.isInteger(r.occurrences) ? ' · '+r.occurrences+' recorded' : '')+'</li>').join("");
@@ -788,7 +789,6 @@ document.addEventListener("click", e=>{
   if(b.dataset.tab) navigate({tab:b.dataset.tab});
   if(b.dataset.step!=null) navigate({step:Number(b.dataset.step)});
 });
-let activeSite;
 async function readSite(run) {
   if (run.site.bundle) {
     await new Promise((resolve, reject) => {
@@ -804,30 +804,41 @@ async function readSite(run) {
   if (!response.ok) throw Error("Could not read saved site");
   return response.json();
 }
-async function openSite(run, button=el("open-site"), siteTitle="Starting website") {
+async function openSite(owner, button, siteTitle) {
   button.disabled = true;
   const title = button.textContent;
   button.textContent = "Opening website…";
   try {
-    const site = await readSite(run);
-    if (current().id === run.id) {
-      activeSite = site;
+    const site = await readSite(owner);
+    if (button.isConnected) {
       el("site").querySelector("header b").textContent = siteTitle;
-      el("shop").title = siteTitle === "Starting website" ? "Interactive starting website" : siteTitle;
+      el("shop").title = siteTitle;
+      const notify = text=>{el("site-status").textContent=text;};
+      const initialStatus = "Independent manual session";
+      notify(initialStatus);
+      const frame = el("shop");
       el("site").showModal();
-      loadSite(site.initial);
+      if (site.kind === "oven-purchase") {
+        const reset = openPurchasePreview(site,frame,notify);
+        el("resetSite").onclick = ()=>{notify(initialStatus);reset();};
+      } else {
+        const reset = ()=>loadSite(site.initial,site,frame);
+        el("resetSite").onclick = reset;
+        reset();
+      }
     }
   } catch {
+    if (el("site").open) el("site").close();
     const error = document.createElement("p");
     error.setAttribute("role", "alert");
-    error.textContent = run.site.url ? "The saved starting site could not load. Check the preview connection and try again." : "The starting site could not open. Extract the whole notebook ZIP, including assets, and open index.html in a browser.";
+    error.textContent = siteTitle+" could not open. "+(owner.site.url ? "Check the preview connection and try again." : owner.site.bundle ? "Extract the whole notebook ZIP and open index.html in a browser." : "The saved website could not be displayed.");
     button.after(error);
   } finally {
     button.disabled = false;
     button.textContent = title;
   }
 }
-function loadSite(key, site=activeSite, frame=el("shop")) {
+function loadSite(key, site, frame) {
   const page=site.pages[key];
   frame.onload = ()=>{
     const doc=frame.contentDocument;
@@ -852,9 +863,13 @@ function loadSite(key, site=activeSite, frame=el("shop")) {
   };
   frame.srcdoc = page.html;
 }
-el("resetSite").onclick=()=>loadSite(activeSite.initial);
 el("reload").onclick=()=>location.reload();
 el("closeSite").onclick=()=>el("site").close();
+el("site").onclose=()=>{
+  el("resetSite").onclick=null;
+  el("shop").onload=null;
+  el("shop").removeAttribute("srcdoc");
+};
 draw();
 el("opening").hidden = true;
 

@@ -1,10 +1,8 @@
 """Local, single-session oven purchase using the captured Best Buy ranges and prices."""
 
-from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 from decimal import Decimal
-from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
 from threading import Lock, Thread
@@ -13,11 +11,10 @@ from uuid import uuid4
 
 from bs4 import BeautifulSoup, Comment
 
+from webhelix.review.oven_purchase import COUNT_TOKEN, SERVICE_SKU, render_oven_page
+
 
 INSTRUCTION = "Buy the cheapest oven."
-SERVICE_SKU = "haul-away"
-BODY_SLOT = "<!--PURCHASE_BODY-->"
-COUNT_TOKEN = "WH_LOCAL_OVEN_CART_COUNT"
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'"
 PRICE = '[data-testid="price-block-customer-price"]'
 STYLE = """
@@ -41,10 +38,6 @@ def price_cents(node):
     if not re.fullmatch(r"\$(?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}", label):
         raise ValueError(f"Expected a displayed current price, got {label!r}")
     return int(Decimal(label[1:].replace(",", "")) * 100)
-
-
-def money(cents):
-    return f"${cents // 100:,}.{cents % 100:02d}"
 
 
 def full_size_range(title):
@@ -220,47 +213,6 @@ def prepare(site):
     }
 
 
-def form(route, sku, title, label):
-    return (
-        f'<form method="post" action="{route}"><button type="submit" name="sku" '
-        f'value="{escape(sku)}" aria-label="{escape(label)}">{escape(title)}</button></form>'
-    )
-
-
-def inventory(shop):
-    cards = []
-    for sku, item in sorted(shop["catalog"].items()):
-        title = item["title"]
-        cards.append(
-            f'<article data-sku="{sku}"><h2>{escape(title)}</h2><p>{money(item["price_cents"])}</p>'
-            + form("/cart/add", sku, "Add to cart", f"Add {title} to cart")
-            + "</article>"
-        )
-    return (
-        '<h1>Ovens</h1><section id="oven-inventory" aria-label="Full-size ranges">'
-        + "".join(cards)
-        + "</section>"
-    )
-
-
-def order_contents(items, cart, *, receipt=False):
-    rows = []
-    for sku, qty in Counter(cart).items():
-        item = items[sku]
-        title = escape(item["title"])
-        line = f"{title} · {qty} × {money(item['price_cents'])} = {money(qty * item['price_cents'])}"
-        control = (
-            ""
-            if receipt
-            else form("/cart/remove", sku, "Remove one", f"Remove one {item['title']}")
-        )
-        cls = "receipt-item" if receipt else "cart-item"
-        rows.append(
-            f'<li class="{cls}" data-sku="{escape(sku)}" data-quantity="{qty}">{line}{control}</li>'
-        )
-    return "<ul>" + "".join(rows) + "</ul>"
-
-
 @contextmanager
 def replay(shop):
     """Yield a fresh origin, read-only cart state for observers, and accepted POST journal."""
@@ -271,57 +223,6 @@ def replay(shop):
 
     def total(cart):
         return sum(items[sku]["price_cents"] for sku in cart)
-
-    def body(path):
-        cart = state["cart"]
-        order = state["order"]
-        if path == "/":
-            return shop["product_html"].replace(COUNT_TOKEN, str(len(cart)))
-        if path == "/ovens":
-            content = inventory(shop)
-        elif path == "/cart":
-            content = "<h1>Cart</h1>"
-            if not cart:
-                content += "<p>Your cart is empty.</p>"
-            else:
-                content += order_contents(items, cart)
-                content += f'<p id="cart-total">Subtotal {money(total(cart))}</p>'
-                if any(sku in shop["catalog"] for sku in cart):
-                    if SERVICE_SKU not in cart:
-                        content += form(
-                            "/cart/add",
-                            SERVICE_SKU,
-                            "Add optional haul-away or moving service ($49.99)",
-                            "Add optional haul-away or moving service ($49.99)",
-                        )
-                    content += '<form action="/checkout" method="post"><button id="place-order" type="submit">Place local order</button></form>'
-        elif path == "/receipt" and order:
-            content = (
-                "<h1>Order receipt</h1><p>Local order "
-                + escape(order["order_id"])
-                + "</p>"
-            )
-            content += order_contents(items, order["items"], receipt=True)
-            content += (
-                f'<p id="order-total">Order total {money(order["total_cents"])}</p>'
-            )
-        else:
-            return None
-        page_nav = (
-            ""
-            if order
-            else '<nav class="purchase-nav" aria-label="Local store"><a href="/">Product page</a><a href="/ovens">Browse all ovens</a><a href="/cart">Review cart</a></nav>'
-        )
-        main = page_nav + '<main class="purchase-page">' + content + "</main>"
-        return (
-            shop["shell_html"]
-            .replace(BODY_SLOT, main)
-            .replace(COUNT_TOKEN, str(len(cart)))
-            .replace(
-                "WH_LOCAL_OVEN_TITLE",
-                {"/ovens": "Ovens", "/cart": "Cart", "/receipt": "Order receipt"}[path],
-            )
-        )
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -340,7 +241,7 @@ def replay(shop):
                 if state["order"] and self.path in {"/", "/cart", "/ovens"}:
                     self.redirect("/receipt")
                     return
-                html = body(self.path)
+                html = render_oven_page(shop, self.path, state["cart"], state["order"])
             if html is None:
                 self.send_error(404)
                 return
