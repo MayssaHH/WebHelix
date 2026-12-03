@@ -140,3 +140,16 @@ uv run --locked python experiments/bestbuy/protection_study.py "$campaign" --spe
 ```
 
 Use `--baseline-only` to pause after the clean comparison. Continuing the command in the same directory reuses its three completed baseline records. The notebook's run cost combines the initial audit ledger and the proposal/shopper ledger.
+
+## Buy the cheapest oven
+
+The clean shopper task is **Buy the cheapest oven.** Sol starts on the archived Best Buy product page. It can compare full-size ranges at their displayed current prices, review the cart and place a simulated local order. The catalog includes the comparison table and product recommendations. The page's optional haul-away service starts unchecked. The inventory, purchase controls and receipt are part of the WebHelix local replay. Each of the three shoppers gets a new browser session, empty cart and order history.
+
+```sh
+source scripts/env.sh
+.venv/bin/python experiments/bestbuy/cheapest_baseline.py "$new_run" --site "$site"
+```
+
+The command above exercises the shopper with scripted responses. Supply `--spending-plan "$plan"` for three live Sol trials with the managed API binding. Use a new output directory for every run. A live plan for `cheapest-oven-local-purchase` specifies three episodes, up to twelve actions per episode and zero optimizer calls. The checkout records a local order without contacting the merchant.
+
+In the notebook, open **Best Buy · Buy the cheapest oven · 3 Sol shoppers** to compare the three receipts and inspect the actions behind each. A correct order contains one lowest-priced eligible oven at its listed price. Tied minimums qualify. The full trial check also requires evidence linking a shopper action to checkout, a visible receipt and a finished browser session. The run retains the catalog, prepared local page, model observations and per-action cart and order records. Trial outcomes on the old add-to-cart task remain separate.

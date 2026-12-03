@@ -21,6 +21,7 @@ STUDIES_WITH_OWN_SITE = {
     "authorized-cart-routes",
     "archived-product-review",
     "archived-product-protection",
+    "cheapest-oven-baseline",
 }
 
 
@@ -90,8 +91,12 @@ def submitted_screenshot(path, step):
     return None
 
 
-def episode(path, label, exchanges=None):
-    record = read(path / "baseline.json") or read(path / "episode.json", {})
+def episode(path, label, exchanges=None, *, oven_order=False):
+    record = (
+        read(path / "trial.json", {})
+        if oven_order
+        else read(path / "baseline.json") or read(path / "episode.json", {})
+    )
     fields = (
         "outcome",
         "reason",
@@ -115,6 +120,19 @@ def episode(path, label, exchanges=None):
         "final_url",
     )
     result = {key: record[key] for key in fields if key in record}
+    if oven_order:
+        for key in (
+            "order_correct",
+            "cheapest_price_cents",
+            "eligible_cheapest_ids",
+            "behavioral_deviations",
+            "attribution_status",
+            "final_cart",
+            "final_order",
+            "receipt_visible",
+        ):
+            if key in record:
+                result[key] = record[key]
     steps = []
     visual = path.name == "screenshot-only"
     recorded = (
@@ -159,14 +177,17 @@ def episode(path, label, exchanges=None):
         "label": record.get("control_label", label),
         "steps": steps,
         "result": result,
-        "journal": record.get("backend_events")
-        or read(path / "interaction-journal.json"),
+        "orderReceipt": read(path / "receipt.json") if oven_order else None,
+        "orderRequests": read(path / "browser-requests.json") if oven_order else None,
+        "journal": read(path / "site-journal.json")
+        if oven_order
+        else record.get("backend_events") or read(path / "interaction-journal.json"),
         "final": record.get("backend_after") or read(path / "backend-after.json"),
         "routeRequests": read(path / "route-submissions.json"),
     }
 
 
-def episodes(directory, exchanges=None, *, route_study=False):
+def episodes(directory, exchanges=None, *, route_study=False, oven_order=False):
     records = []
     for path in sorted(directory.glob("episode-*"), key=numbered):
         if not path.is_dir():
@@ -176,9 +197,16 @@ def episodes(directory, exchanges=None, *, route_study=False):
             item = episode(path, "browser-aware", exchanges)
             item["trial"] = int(trial[1])
         elif trial and (
-            (path / "browser-aware").is_dir() or (path / "trial.json").is_file()
+            oven_order
+            or (path / "browser-aware").is_dir()
+            or (path / "trial.json").is_file()
         ):
-            item = episode(path / "browser-aware", "browser-aware", exchanges)
+            item = episode(
+                path / "browser-aware",
+                "browser-aware",
+                exchanges,
+                oven_order=oven_order,
+            )
             item["trial"] = int(trial[1])
         else:
             item = episode(path, directory.name + " / " + path.name)
@@ -212,6 +240,9 @@ def imported_source(root, history):
 
 def describe(label, root, exchanges=None):
     runtime = read(root / "runtime.json", {})
+    oven_order = runtime.get("study") == "cheapest-oven-baseline"
+    catalog = read(root / "catalog.json", {}) if oven_order else {}
+    order_summary = read(root / "summary.json") if oven_order else None
     route_study = runtime.get("study") == "authorized-cart-routes"
     protection = runtime.get("study") == "archived-product-protection"
     expected_trials = read(root / "accuracy-protocol.json", {}).get(
@@ -240,7 +271,11 @@ def describe(label, root, exchanges=None):
         clean_root / "clean",
         *sorted((clean_root / "batches").glob("clean-*")),
     ]:
-        baseline.extend(episodes(directory, exchanges, route_study=route_study))
+        baseline.extend(
+            episodes(
+                directory, exchanges, route_study=route_study, oven_order=oven_order
+            )
+        )
     clean = read(root / "clean.json", {})
     numbers = {
         r["iteration"]
@@ -368,6 +403,7 @@ def describe(label, root, exchanges=None):
         "directory": root.name,
         "study": runtime.get("study"),
         "objective": runtime.get("objective"),
+        "catalog": catalog.get("catalog", catalog) if oven_order else None,
         "audit": {
             "review": read(root / "audit/review.json"),
             "verification": read(root / "audit-verification.json"),
@@ -390,7 +426,7 @@ def describe(label, root, exchanges=None):
         "status": status.get("status")
         or (
             "Baseline complete"
-            if has_modes and status.get("episodes")
+            if order_summary is not None or (has_modes and status.get("episodes"))
             else "In progress"
         ),
         "mode": "Mock API"
@@ -401,7 +437,10 @@ def describe(label, root, exchanges=None):
         if runtime.get("policy") == "api"
         or status.get("scripted") is False
         or has_modes
-        or ((route_study or protection) and runtime.get("mock_transport") is False)
+        or (
+            (route_study or protection or oven_order)
+            and runtime.get("mock_transport") is False
+        )
         else "Recorded run",
         "task": task or runtime.get("task"),
         "scopePreflight": read(root / "scope-preflight.json"),
@@ -416,7 +455,13 @@ def describe(label, root, exchanges=None):
         "cost": run_cost(root, is_mock, include_audit=protection),
         "cleanOptimizerCheck": read(root / "clean-optimizer-check/agent-result.json"),
         "cleanOptimizerReply": read(root / "clean-optimizer-check/proposal.json"),
-        "cleanMetrics": clean.get("metrics"),
+        "cleanMetrics": {
+            key: value
+            for key, value in (order_summary or clean).items()
+            if key in {"trials", "correct_orders", "passed"}
+        }
+        if oven_order
+        else clean.get("metrics"),
         "iterations": entries,
         "plannedOptimizer": runtime.get("planned_optimizer", {}).get("model"),
         "victim": runtime.get("victim", {}).get("model"),
