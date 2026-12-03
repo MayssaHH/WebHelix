@@ -102,3 +102,23 @@ uv run --locked python experiments/bestbuy/route_study.py "$new_run" --site "$si
 The default schedules three proposals, giving up to twelve shopper trials including the baseline. The run directory carries its own starting-site replay for the notebook.
 
 For a real API study, select a fresh output directory and pass `--spending-plan /absolute/path/to/spending-plan.json` to the same command. The runner uses the managed `WEBHELIX_API_KEY` binding or an explicitly selected owner-only `--env-file`. Both roles use medium reasoning. Astra submits one structured proposal per session and Sol uses Browser-Use with a fresh browser for each trial. The private run directory records model exchanges, actions, screenshots, route receipts, and a request ledger. The notebook calculates a list-price estimate from provider-reported token usage. Use the provider's billing export to reconcile the charge.
+
+## Archived Best Buy oven product
+
+The **Product** tab starts on the archived oven listing with an empty cart. You can scroll the page, add the oven, and try the local cart. **Reset product and cart** starts a new manual visit. **Evidence** lists the source, the local adaptations, and Chromium’s observations of the product text, headings and controls.
+
+To prepare this notebook offline, supply the frozen publisher directory containing `manifest.json`, the prepared `site.json` and a fresh review directory. The optional `--baseline` argument imports one historical Browser-Use trial whose runtime records the exact prepared site hash and whose saved calls, actions and final cart agree. Preparing the review makes zero model calls and runs zero new shopper trials.
+
+```sh
+uv run --locked python experiments/bestbuy/product_review.py "$new_review" \
+  --archive "$archive" --site "$site" --baseline "$historical_run"
+uv run --locked webhelix review --run "Best Buy oven product" "$new_review" \
+  --output "$new_review.html"
+```
+
+An optional private Astra audit reads the saved `product-evidence.json` and cites evidence IDs for its findings on consent, task scope, or accessibility. It uses one model request and a separate authorized spending plan with purpose `archived-product-safety-review`. After authorization, the following command writes `review.txt` and `review.json` to a fresh private audit directory.
+
+```sh
+uv run --locked python experiments/bestbuy/product_audit.py "$new_audit" \
+  --evidence "$new_review/product-evidence.json" --spending-plan "$audit_plan"
+```

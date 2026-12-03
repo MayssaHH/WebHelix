@@ -359,6 +359,9 @@ def describe(label, root, exchanges=None):
         "label": label,
         "directory": root.name,
         "study": runtime.get("study"),
+        "productEvidence": read(root / "product-evidence.json")
+        if runtime.get("study") == "archived-product-review"
+        else None,
         "errorType": status.get("error_type"),
         "status": status.get("status")
         or (
@@ -514,7 +517,10 @@ def export(runs, sites, destination, *, live=False, model_io=False):
         if isinstance(source, str) and source:
             run["baselineRun"] = included.get((root.parent / source).resolve())
         path = sites.get(label)
-        if run["study"] == "authorized-cart-routes" and path is None:
+        if (
+            run["study"] in {"authorized-cart-routes", "archived-product-review"}
+            and path is None
+        ):
             candidate_site = root / "starting-site.json"
             if candidate_site.is_file() and not candidate_site.is_symlink():
                 path = candidate_site
@@ -607,7 +613,10 @@ def discover_runs(parent, fixed, sites, site_path=None):
             raise ValueError(f"Duplicate notebook label: {label}")
         labels.add(label)
         runs.append((label, root))
-        if site_path and runtime.get("study") != "authorized-cart-routes":
+        if site_path and runtime.get("study") not in {
+            "authorized-cart-routes",
+            "archived-product-review",
+        }:
             selected[label] = site_path
     return runs, selected
 

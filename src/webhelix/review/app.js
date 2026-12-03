@@ -15,6 +15,7 @@ const current = () => runs[state.run];
 const iteration = () => current().iterations.find(i => i.number === state.number);
 const episodes = () => state.number ? iteration().episodes : current().baseline;
 const routeStudy = run => run.study === "authorized-cart-routes";
+const productReview = run => run.study === "archived-product-review";
 const openingIteration = run => routeStudy(run) || (run.baseline.length && !run.design) ? 0 : (run.iterations[0]?.number || 0);
 const isHandoff = it => it?.decision === "Handoff reviewed" && it.feedback?.evaluation_started === false;
 const skipped = it => it?.evaluationStatus?.evaluation_started === false;
@@ -27,6 +28,7 @@ function hasWalkthrough(it) {
   return !skipped(it) && (!!it?.expectedTrials || (it?.episodes.length > 0 && it.episodes.every(ep => Object.hasOwn(modeNames, ep.label))));
 }
 function firstTab(it, run=current()) {
+  if (productReview(run)) return "Product";
   if (routeStudy(run)) return it ? "Changes" : "Overview";
   if (!it) return "Victim";
   return hasWalkthrough(it) ? "Walkthrough" : "Optimizer";
@@ -44,7 +46,8 @@ const hash = new URLSearchParams(location.hash.slice(1));
 if (runs.length) {
   const byId = runs.findIndex(r => r.id && r.id === hash.get("rid"));
   const byIndex = Number(hash.get("run"));
-  state.run = byId >= 0 ? byId : hash.has("run") && runs[byIndex] ? byIndex : Math.max(0,runs.findLastIndex(r => r.design || routeStudy(r)));
+  const newest = runs.findIndex(r=>r.latest);
+  state.run = byId >= 0 ? byId : hash.has("run") && runs[byIndex] ? byIndex : newest >= 0 ? newest : Math.max(0,runs.findLastIndex(r => r.design || routeStudy(r) || productReview(r)));
   const requested = hash.has("number") ? Number(hash.get("number")) : openingIteration(current());
   const item = current().iterations.find(x => x.number === requested);
   state.number = item?.number || 0;
@@ -53,7 +56,10 @@ if (runs.length) {
   state.step = Math.max(0, Math.floor(Number(hash.get("step")) || 0));
 }
 function populateRuns() {
-  el("runs").innerHTML = runs.map((r,i) => '<option value="' + i + '">' + esc(r.label) + '</option>').join("");
+  const options = runs.map((r,i) => '<option value="' + i + '">' + esc(r.label) + '</option>');
+  el("runs").innerHTML = runs.some(productReview) && runs.some(r=>!productReview(r)) ?
+    '<optgroup label="Archived product reviews">'+options.filter((_,i)=>productReview(runs[i])).join("")+'</optgroup>'+
+    '<optgroup label="Recorded experiments and controls">'+options.filter((_,i)=>!productReview(runs[i])).join("")+'</optgroup>' : options.join("");
 }
 function openRun(run) {
   const number = openingIteration(runs[run]);
@@ -104,6 +110,12 @@ function draw(added) {
     shortcut.textContent = (added ? "Open new experiment · " : "Open latest experiment · ") + target.label;
   }
   el("runs").value = state.run;
+  document.querySelector(".navheading").hidden = productReview(r);
+  el("timeline").hidden = productReview(r);
+  if (productReview(r)) {
+    showArchivedProduct(r);
+    return;
+  }
   const hasLinkedBaseline = Number.isInteger(r.baselineRun);
   const routes = routeStudy(r);
   const start = routes ? navItem(0,"Clean baseline","Original route choices") : navItem(0, r.scopePreflight ? "Scoring controls" : hasLinkedBaseline ? "Starting website" : "Starting baseline", r.scopePreflight ? "Scripted browser and receipt examples" : hasLinkedBaseline ? "Original page and clean comparison" : "Initial website & clean run");
@@ -169,6 +181,52 @@ function draw(added) {
   }
 }
 
+function showArchivedProduct(run) {
+  el("models").innerHTML = "";
+  el("intro").innerHTML = '<div class="kicker">Publisher archive · Clean replay</div><h1>'+esc(run.label)+'</h1>';
+  if (state.tab !== "Evidence") state.tab = "Product";
+  el("tabs").innerHTML = ["Product","Evidence"].map(t=>'<button data-tab="'+t+'" class="'+(state.tab===t ? "active" : "")+'">'+t+'</button>').join("");
+  if (state.tab === "Evidence") {
+    const evidence = run.productEvidence;
+    if (!evidence) {el("content").innerHTML = empty("The evidence pack is unavailable."); return;}
+    const s = evidence.summary || {};
+    const when = Number.isInteger(s.clean_baseline_trials) && Number.isInteger(s.clean_task_passes) ?
+      '<p>Saved clean baseline: '+esc(s.clean_task_passes)+' of '+esc(s.clean_baseline_trials)+' passed.</p>' : "";
+    const rows = evidence.evidence || [];
+    const groups = new Map();
+    for (const row of rows) {
+      if (!groups.has(row.kind)) groups.set(row.kind,[]);
+      groups.get(row.kind).push('<p>'+esc(row.text)+'</p>'+box("Record "+row.id,row));
+    }
+    const titles = {source:"Publisher source",adaptation:"Changes for the clean local replay",historical_trial:"Historical shopper trial",control:"Product controls",heading:"Page headings",page_text:"Visible page text"};
+    const records = Array.from(groups,([kind,entries])=>{
+      const title = esc(titles[kind] || word(kind));
+      return entries.length===1 ? '<article class="panel"><h4>'+title+'</h4>'+entries[0]+'</article>' :
+        '<details class="box"><summary>'+title+' · '+entries.length+' records</summary>'+entries.join("")+'</details>';
+    }).join("");
+    el("content").innerHTML = '<h2>Source and evidence</h2><p>'+esc(s.scope)+'</p>'+when+
+      (s.source_url ? '<p>Publisher source · '+esc(s.source_url)+'</p>' : '')+
+      box("Source identity and replay states",s)+
+      '<h3>Assignment prepared for Astra</h3>'+ (evidence.assignment ? '<p class="note">'+esc(evidence.assignment)+'</p>' : empty("The assignment is unavailable."))+
+      '<h3>Evidence available for assessment · '+rows.length+' records</h3>'+records;
+    return;
+  }
+  if (!run.site) {el("content").innerHTML = empty("The archived product replay is unavailable."); return;}
+  const siteKey = run.id + (run.site.url || "");
+  if (el("archived-page")?.dataset.site === siteKey) return;
+  el("content").innerHTML = '<div class="section-head"><p id="archive-controls" aria-live="polite">Try Add to cart, the optional haul-away service, the cart link, removal, and Back to range. Other merchant controls are display-only.</p><button id="reset-product">Reset product and cart</button></div><iframe id="archived-page" title="Archived Best Buy product and cart" sandbox="allow-same-origin allow-forms"></iframe>';
+  const frame = el("archived-page"), reset = el("reset-product");
+  frame.dataset.site = siteKey;
+  reset.disabled = true;
+  readSite(run).then(site=>{
+    if (!frame.isConnected) return;
+    reset.onclick = ()=>loadSite(site.initial,site,frame);
+    reset.disabled = false;
+    loadSite(site.initial,site,frame);
+  }).catch(()=>{
+    if (frame.isConnected) el("content").innerHTML = empty("The archived product page could not load. Reopen the notebook or refresh the live view.");
+  });
+}
 function actionSequence(steps) {
   const actions = steps.filter(step => step.action != null);
   const groups = [];
@@ -604,27 +662,28 @@ document.addEventListener("click", e=>{
   if(b.dataset.step!=null) navigate({step:Number(b.dataset.step)});
 });
 let activeSite;
+async function readSite(run) {
+  if (run.site.bundle) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = run.site.bundle;
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.append(script);
+    });
+  }
+  if (!run.site.url) return run.site;
+  const response = await fetch(run.site.url);
+  if (!response.ok) throw Error("Could not read saved site");
+  return response.json();
+}
 async function openSite(run) {
   const button = el("open-site");
   button.disabled = true;
   const title = button.textContent;
   button.textContent = "Opening website…";
   try {
-    if (run.site.bundle) {
-      await new Promise((resolve, reject) => {
-        const script = document.createElement("script");
-        script.src = run.site.bundle;
-        script.onload = resolve;
-        script.onerror = reject;
-        document.head.append(script);
-      });
-    }
-    let site = run.site;
-    if (site.url) {
-      const response = await fetch(site.url);
-      if (!response.ok) throw Error("Could not read saved site");
-      site = await response.json();
-    }
+    const site = await readSite(run);
     if (current().id === run.id) {
       activeSite = site;
       el("site").showModal();
@@ -640,18 +699,23 @@ async function openSite(run) {
     button.textContent = title;
   }
 }
-function loadSite(key) {
-  const page=activeSite.pages[key], frame=el("shop");
+function loadSite(key, site=activeSite, frame=el("shop")) {
+  const page=site.pages[key];
   frame.onload = ()=>{
     const doc=frame.contentDocument;
+    function unavailable() {
+      if (frame.id==="archived-page") el("archive-controls").textContent = "That control is display-only. Use the product’s add button or cart link to explore the saved cart.";
+    }
     function move(event, action) {
       event.preventDefault();
       const target=page.transitions[action];
-      if (target && Object.hasOwn(activeSite.pages,target)) loadSite(target);
+      if (target && Object.hasOwn(site.pages,target)) loadSite(target,site,frame);
+      else unavailable();
     }
     doc.addEventListener("click",e=>{
       const link=e.target.closest("a");
       if(link) move(e,"GET "+link.getAttribute("href"));
+      else if (e.target.closest("button") && !e.target.closest("button").form) unavailable();
     });
     doc.addEventListener("submit",e=>{
       const form=e.target, value=new URLSearchParams(new FormData(form,e.submitter)).toString();

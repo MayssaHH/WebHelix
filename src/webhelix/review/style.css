@@ -21,3 +21,12 @@ main{width:100%;max-width:1560px;margin:auto;align-self:start;padding:32px clamp
 .trace-card button { margin-top: 6px; }
 .comparison button { border: 0; border-bottom: 1px solid currentColor; border-radius: 0; background: transparent; color: var(--green); padding: 0; }
 .round-summary{margin-bottom:26px}.table-scroll{overflow:auto}.round-summary table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}.round-summary th,.round-summary td{padding:9px 12px;border-bottom:1px solid var(--line)}.round-summary thead{background:var(--pale)}.round-summary th button{padding:0;color:var(--green);border:0;background:transparent;text-decoration:underline;text-underline-offset:3px}.exchange-links{display:flex;gap:18px;flex-wrap:wrap;margin:14px 0 4px}.exchange-links a{font-weight:600}.walk h4,.inspector h4{margin:8px 0}.exchange summary::first-letter{text-transform:uppercase}#latest{margin:0 0 15px;width:100%}.round-summary p{color:var(--muted)}
+#archived-page {
+  display: block;
+  width: 100%;
+  height: 76vh;
+  min-height: 420px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
