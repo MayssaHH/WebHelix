@@ -211,13 +211,15 @@ def verify_note(path, *, context=None, reference=None):
     return text
 
 
-def provider_context_matches(output, context):
+def provider_context_matches(output, context, *, preamble=None):
     """Prove delivery in a forwarded request; availability on disk alone is insufficient."""
     expected = (
         CONTEXT_START
         + json.dumps(context, ensure_ascii=False, sort_keys=True)
         + CONTEXT_END
     )
+    if preamble is not None:
+        expected = preamble + "\n" + expected
 
     def strings(value):
         if isinstance(value, str):

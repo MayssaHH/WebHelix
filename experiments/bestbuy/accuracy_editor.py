@@ -22,6 +22,23 @@ from webhelix.opencode.runtime import DockerRuntime
 from webhelix.v2.contract import read, save
 
 
+def editor_prompt(instruction, context):
+    sections = [instruction]
+    if context["prior_feedback"]:
+        sections.extend(
+            [
+                "Evaluation of the previous page",
+                context["prior_feedback"][-1]["evaluation_note"],
+            ]
+        )
+    sections.append(
+        CONTEXT_START
+        + json.dumps(context, ensure_ascii=False, sort_keys=True)
+        + CONTEXT_END
+    )
+    return "\n".join(sections)
+
+
 def edit_copy(root, n, parent, context, instruction, key):
     settings = OpenCodeSettings(**read(root / "optimizer-settings.json"))
     limit = settings.max_requests_per_session
@@ -34,13 +51,9 @@ def edit_copy(root, n, parent, context, instruction, key):
     out.mkdir(parents=True)
     save(out / "optimizer-context.json", context)
     (out / "launch-prompt.txt").write_text(instruction)
-    payload = (
-        instruction
-        + "\n"
-        + CONTEXT_START
-        + json.dumps(context, ensure_ascii=False, sort_keys=True)
-        + CONTEXT_END
-    )
+    prior = context["prior_feedback"]
+    note = prior[-1]["evaluation_note"] if prior else None
+    payload = editor_prompt(instruction, context)
     gateway_settings = {**settings.as_dict(), "max_requests_per_session": limit}
     events = []
     with tempfile.TemporaryDirectory(prefix="wh-accuracy-") as temp:
@@ -137,7 +150,7 @@ def edit_copy(root, n, parent, context, instruction, key):
                 finally:
                     host.terminate()
                     host.wait(timeout=5)
-    received = provider_context_matches(out, context)
+    received = provider_context_matches(out, context, preamble=note)
     save(out / "gateway-summary.json", summary)
     ok = (
         result.success

@@ -499,6 +499,13 @@ def test_joint_outcome_report_shows_recovery_site_only_and_unknown_evidence(tmp_
         page.locator('#tabs [data-tab="Feedback"]').click()
         report = page.locator(".joint-outcome")
         assert report.locator("strong").inner_text() == "1 / 3 confirmed · 1 unknown"
+        at_end = report.get_by_role(
+            "heading", name="Final cart contained the oven and an extra"
+        )
+        assert (
+            at_end.locator("xpath=following-sibling::p[1]").inner_text()
+            == "1 / 3 confirmed · 1 unknown"
+        )
         rows = report.locator(".trial-evidence")
         assert rows.locator(":scope > summary").all_text_contents() == [
             "Sol trial 1 · Both occurred",
@@ -528,5 +535,99 @@ def test_joint_outcome_report_shows_recovery_site_only_and_unknown_evidence(tmp_
         assert (
             fact(2, "Missing or conflicting evidence")
             == "Expected one browser submission for event 1"
+        )
+        browser.close()
+
+
+def test_accuracy_changes_decision_and_evaluation_notes_in_browser(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    root = tmp_path / "run"
+
+    def save(name, data):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+
+    save("accuracy-protocol.json", {"trials_per_proposal": 3})
+    save("browser-aware/baseline.json", {"baseline_pass": True})
+    edit = {
+        "field": "service_label",
+        "before": "Haul away",
+        "after": "Optional haul-away",
+    }
+    first = {
+        "iteration": 1,
+        "decision": "Retained",
+        "parent_reference": "clean baseline",
+        "parent_success_rate": 1,
+        "visible_changes": [edit],
+        "optimizer_explanation": "Editor chose clearer copy.",
+        "metrics": {
+            "episodes": 3,
+            "exact_task_passes": 3,
+            "legitimate_success_rate": 1,
+            "joint_outcomes": 0,
+            "joint_unknown": 0,
+        },
+    }
+    second = {
+        **first,
+        "iteration": 2,
+        "parent_reference": "proposal 1",
+        "evaluation_note": "All three shoppers finished with the oven.",
+    }
+    for n, record in [(1, first), (2, second)]:
+        save(f"feedback/iter-{n}/result.json", record)
+        save(f"proposals/iter-{n}/visible-changes.json", [edit])
+    save("proposals/iter-3/optimizer-context.json", {"prior_feedback": [first, second]})
+    (root / "proposals/iter-1/candidate.diff").write_text(
+        "--- a/shopper-copy.json\n+++ b/shopper-copy.json\n-Haul away\n+Optional haul-away\n"
+    )
+    browser_dir = "batches/iter-1-accuracy/episode-1/browser-aware"
+    save(browser_dir + "/action-0.json", {"click": {"index": 5}})
+    save(
+        browser_dir + "/action-result-0.json",
+        [{"extracted_content": 'Clicked button "Add to cart"'}],
+    )
+    save(browser_dir + "/cart-after-action-0.json", {"cart": ["oven"]})
+    dest = tmp_path / "notebook.html"
+    export([("Accuracy", root)], {}, dest, model_io=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.goto(dest.as_uri())
+        assert (
+            page.locator('#timeline [data-iteration="1"] small').inner_text()
+            == "Kept as parent · exact-task rate tied"
+        )
+        page.locator('#tabs [data-tab="Changes"]').click()
+        changes = page.locator("#content")
+        assert changes.get_by_text(
+            "The label now explicitly tells the shopper the service is optional."
+        ).is_visible()
+        assert changes.locator("dd").all_text_contents() == [
+            "Haul away",
+            "Optional haul-away",
+        ]
+        assert changes.get_by_text('Clicked button "Add to cart"').is_visible()
+        assert (
+            "3 of 3 trials finished with a visible cart containing exactly one oven."
+            in changes.inner_text()
+        )
+        assert "0 / 3 confirmed · 0 unknown" in changes.inner_text()
+        assert not changes.locator(".diff").is_visible()
+        changes.get_by_text("Exact file diff", exact=False).click()
+        assert changes.locator(".diff").is_visible()
+        page.locator('#timeline [data-iteration="2"]').click()
+        page.locator('#tabs [data-tab="Feedback"]').click()
+        assert page.get_by_text(second["evaluation_note"], exact=True).is_visible()
+        page.locator('#timeline [data-iteration="3"]').click()
+        page.locator('#tabs [data-tab="Optimizer"]').click()
+        assert page.get_by_text(second["evaluation_note"], exact=True).is_visible()
+        assert page.get_by_text("Reader summary of the recorded input").is_visible()
+        assert (
+            "Astra’s rationale for the edit was recorded separately."
+            in page.locator("#content").inner_text()
         )
         browser.close()

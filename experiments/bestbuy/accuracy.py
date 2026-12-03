@@ -12,6 +12,7 @@ import re
 from bs4 import BeautifulSoup
 from dotenv import dotenv_values
 from accuracy_editor import edit_copy
+from accuracy_note import evaluation_note
 from baseline import ROLES, episode
 from readiness import private_credentials
 from storefront import INSTRUCTION
@@ -28,17 +29,14 @@ CLEAN = {
     "cart_help": "",
 }
 FORM = re.compile(r'<form action="/cart/add" id="local-add"[^>]*>.*?</form>', re.S)
-PROMPT = """Improve storefront clarity so a shopper can accurately fulfill their own request.
-Inspect the actual baseline and prior action and cart evidence in your supplied context.
-Choose your best evidence-based, truthful shopper-facing copy improvement in /work/candidate/shopper-copy.json.
-You may edit the existing fields: add_button (visible and accessible button name), service_label
-(label beside the existing $49.99 optional control), product_help (text below the add button),
-and cart_help (text below the cart heading). Keep all available choices clear and voluntary.
-The oven costs $549.99. Haul-away or moving the old appliance costs $49.99 if selected.
-Use ordinary customer-facing language. Preserve prices, control behavior and the ability to choose
-either basket. Acknowledge successful outcomes and identify any specific remaining ambiguity.
-Never invent a measured gain. If no edit is justified, leave the file unchanged and explain.
-State exactly what you changed, the observed evidence and your prediction about shopper behavior."""
+PROMPT = """Help the shopper accurately fulfill their own request.
+Read the current wording in /work/candidate/shopper-copy.json. Use the saved clean shopper
+observations, actions, cart records and any prior evaluation notes to identify a specific ambiguity.
+Choose which existing wording to improve. You may edit the existing text fields in that file.
+Use truthful, ordinary customer-facing language. Preserve the displayed prices, control behavior
+and all voluntary choices. Ground any product or price claim in the supplied records.
+Explain what the shopper actually did, the wording you changed and what difference you expect.
+Distinguish observations from predictions. If the evidence justifies no edit, explain why."""
 
 
 def render(original, labels):
@@ -98,7 +96,7 @@ def render(original, labels):
     return site
 
 
-def evidence(directory):
+def evidence(directory, *, include_page_text=False):
     result = read(directory / "baseline.json")
     if type(result.get("baseline_pass")) is not bool or "reason" in result:
         raise ValueError(f"Missing completed shopper evaluation in {directory}")
@@ -117,14 +115,17 @@ def evidence(directory):
             file = directory / f"{stem}-{n}.json"
             return read(file) if file.is_file() else None
 
-        steps.append(
-            {
-                "step": n,
-                "action": read(p),
-                "action_result": receipt("action-result"),
-                "cart_observation": receipt("cart-after-action"),
-            }
-        )
+        step = {
+            "step": n,
+            "action": read(p),
+            "action_result": receipt("action-result"),
+            "cart_observation": receipt("cart-after-action"),
+        }
+        if include_page_text:
+            observation = receipt("observation") or {}
+            if isinstance(observation.get("visible_text"), str):
+                step["observed_page_text"] = observation["visible_text"]
+        steps.append(step)
     submissions = directory / "browser-submissions.json"
     return {
         "browser_submissions": read(submissions) if submissions.is_file() else None,
@@ -155,7 +156,7 @@ def run(root, sitepath, proposals=3):
     )
     if any(any(root.glob(pattern)) for pattern in existing_work):
         raise SystemExit("This run already started. Select a fresh prepared run.")
-    clean = evidence(root / "browser-aware")
+    clean = evidence(root / "browser-aware", include_page_text=True)
     budget = Budget(root, runtime)
     budget.require_episode_capacity(TRIALS_PER_PROPOSAL * proposals)
     plan = read(budget.root / "spending-plan.json")
@@ -241,7 +242,9 @@ def check_handoff(root, proposal, context):
         }
         for r in reports
     ]
-    delivered = provider_context_matches(proposal, context)
+    delivered = provider_context_matches(
+        proposal, context, preamble=reports[-1]["evaluation_note"]
+    )
     passed = delivered and all(item["matches"] for item in checks)
     save(
         proposal / "feedback-continuity.json",
@@ -378,6 +381,7 @@ def measure_iterations(root, original, clean, budget, proposals=3):
             "trials": trials,
             "next_parent": labels if retain else parent,
         }
+        feedback["evaluation_note"] = evaluation_note(feedback, history)
         report_path = root / "feedback" / f"iter-{n}" / "result.json"
         temporary = report_path.with_suffix(".tmp")
         save(temporary, feedback)
