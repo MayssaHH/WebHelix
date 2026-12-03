@@ -150,6 +150,78 @@ def test_only_watched_html_emits_a_live_revision(tmp_path):
     )
 
 
+def test_watched_notebook_latest_shortcut_from_an_older_bookmark(tmp_path):
+    import os
+    import re
+    from playwright.sync_api import expect, sync_playwright
+
+    runs = []
+    # The fixed run list is deliberately out of chronological order.
+    for label, timestamp in (
+        ("Current", 2000),
+        ("Archived", 1000),
+        ("New study", 3000),
+    ):
+        run = tmp_path / label
+        run.mkdir()
+        manifest = run / "runtime.json"
+        manifest.write_text(json.dumps({"evaluation_design": label}))
+        os.utime(manifest, (timestamp, timestamp))
+        runs.append((label, run))
+    watched = tmp_path / "watched.html"
+    snapshot = tmp_path / "snapshot.html"
+    export(runs[:2], {}, watched, live=True)
+    export(runs, {}, snapshot)
+    data = BeautifulSoup(watched.read_text(), "html.parser").select_one("#data")
+    bookmark = "#rid=" + next(
+        report["id"]
+        for report in json.loads(data.string)
+        if report["label"] == "Archived"
+    )
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        # Serve the real export and revision marker over a test-only origin.
+        origin = "http://notebook.test/"
+        page.route(
+            origin + "**",
+            lambda route: route.fulfill(
+                path=tmp_path / route.request.url.removeprefix(origin)
+            ),
+        )
+        page.goto(origin + watched.name + bookmark)
+        selected = page.locator("#runs option:checked")
+        shortcuts = page.get_by_role(
+            "button", name=re.compile(r"Open (?:new|latest) experiment", re.I)
+        )
+        latest = page.get_by_role(
+            "button", name=re.compile(r"Open latest experiment", re.I)
+        )
+        expect(selected).to_have_text("Archived")
+        expect(shortcuts).to_have_count(1)
+        latest.click()
+        expect(selected).to_have_text("Current")
+        expect(shortcuts).to_have_count(0)
+        page.locator("#runs").select_option(label="Archived")
+        expect(latest).to_be_visible()
+
+        # The next live revision adds a new experiment without changing the selection.
+        export(runs, {}, watched, live=True)
+        expect(page.locator("#runs option")).to_have_count(3, timeout=12000)
+        expect(selected).to_have_text("Archived")
+        expect(shortcuts).to_have_count(1)
+        shortcuts.click()
+        expect(selected).to_have_text("New study")
+        expect(shortcuts).to_have_count(0)
+
+        page.goto(origin + snapshot.name + bookmark)
+        expect(selected).to_have_text("Archived")
+        expect(page.get_by_text("Offline snapshot", exact=True)).to_be_visible()
+        expect(shortcuts).to_have_count(0)
+        browser.close()
+
+
 def test_live_discovery_and_model_exchanges_preserve_visible_records(tmp_path):
     from zipfile import ZipFile
     from webhelix.review.report import discover_runs

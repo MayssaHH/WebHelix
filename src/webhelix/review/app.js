@@ -9,6 +9,8 @@ const empty = text => '<p class="empty">' + esc(text) + "</p>";
 const word = text => String(text || "").replaceAll("_"," ");
 const stat = (value, title) => '<span class="stat"><b>' + esc(value) + "</b>" + esc(title) + "</span>";
 const state = {run:0, number:0, tab:"Victim", episode:0, step:0};
+let revision = document.querySelector('meta[name="webhelix-revision"]').content;
+const isLive = Boolean(revision) && ["https:", "http:"].includes(location.protocol);
 const current = () => runs[state.run];
 const iteration = () => current().iterations.find(i => i.number === state.number);
 const episodes = () => state.number ? iteration().episodes : current().baseline;
@@ -56,7 +58,6 @@ function populateRuns() {
 function openRun(run) {
   const number = openingIteration(runs[run]);
   navigate({run, number, tab:firstTab(runs[run].iterations.find(i=>i.number===number), runs[run]), episode:0, step:0});
-  if (el("latest").dataset.id === runs[run].id) el("latest").hidden = true;
 }
 populateRuns();
 el("runs").onchange = e => openRun(Number(e.target.value));
@@ -93,8 +94,15 @@ function decisionLabel(run, it) {
   if (rate === parent.rate) return "Kept as parent · exact-task rate tied";
   return rate > parent.rate ? "Kept as parent · exact-task rate rose" : "Kept as parent · recorded rate fell";
 }
-function draw() {
+function draw(added) {
   const r = current(), it = iteration(), eps = episodes();
+  if (isLive) {
+    const target = added || runs.find(run=>run.latest) || runs.at(-1);
+    const shortcut = el("latest");
+    shortcut.hidden = target.id === r.id;
+    shortcut.dataset.id = target.id;
+    shortcut.textContent = (added ? "Open new experiment · " : "Open latest experiment · ") + target.label;
+  }
   el("runs").value = state.run;
   const hasLinkedBaseline = Number.isInteger(r.baselineRun);
   const routes = routeStudy(r);
@@ -658,8 +666,7 @@ el("closeSite").onclick=()=>el("site").close();
 draw();
 el("opening").hidden = true;
 
-let revision = document.querySelector('meta[name="webhelix-revision"]').content;
-if (revision && ["https:", "http:"].includes(location.protocol)) {
+if (isLive) {
   const page = new URL(location.href);
   if (page.pathname.endsWith("/")) page.pathname += "index.html";
   page.hash = "";
@@ -688,13 +695,8 @@ if (revision && ["https:", "http:"].includes(location.protocol)) {
         runs = updated;
         state.run = Math.max(0,runs.findIndex(r => r.id === selected));
         populateRuns();
-        if (added) {
-          el("latest").hidden = false;
-          el("latest").dataset.id = added.id;
-          el("latest").textContent = "Open new experiment · "+added.label;
-        }
         if (state.number && !iteration()) state.number = 0;
-        draw();
+        draw(added);
         revision = nextRevision;
       }
       status.textContent = "Live updates";

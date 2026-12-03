@@ -537,6 +537,14 @@ def export(runs, sites, destination, *, live=False, model_io=False):
                                 "jpg" if "jpeg" in prefix else "png",
                             )
         dataset.append(run)
+    if live and runs:
+        # Fixed entries may be listed in any order. Use discovery's manifest ordering.
+        def manifest_order(index):
+            manifest = runs[index][1] / "runtime.json"
+            return (manifest.stat().st_mtime_ns if manifest.is_file() else 0, index)
+
+        newest = max(range(len(runs)), key=manifest_order)
+        dataset[newest]["latest"] = True
     contents = (ASSETS / "index.html").read_text()
     revision = uuid.uuid4().hex if live else ""
     contents = contents.replace("REVIEW_REVISION", revision)
